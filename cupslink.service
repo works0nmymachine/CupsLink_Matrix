@@ -1,0 +1,25 @@
+[Unit]
+Description=CUPSLink printportaal
+After=network-online.target cups.service
+Wants=network-online.target cupslink-admin.socket
+
+[Service]
+User=cupslink
+Group=cupslink
+WorkingDirectory=/opt/cupslink
+StateDirectory=cupslink
+StateDirectoryMode=0700
+EnvironmentFile=/etc/cupslink/address
+ExecStart=/usr/bin/python3 -m uvicorn app:app --no-proxy-headers --host $ADDRESS --port 8631 --ssl-keyfile /etc/cupslink/server.key --ssl-certfile /etc/cupslink/server.crt
+Restart=always
+RestartSec=8
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+MemoryMax=1G
+TasksMax=96
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,127 @@
+<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CUPSLink · Printbeheer</title>
+<style>
+*{box-sizing:border-box} :root{--bg:#f4f6fa;--card:white;--ink:#17243a;--sub:#5e6d82;--line:#dde4ec;--blue:#2558ce;--tint:#eaf0ff;--green:#067655;--ok:#dcf7ed;--amber:#985009;--warn:#fff1d8;color-scheme:light}
+.dark{--bg:#101822;--card:#1a2535;--ink:#edf3ff;--sub:#a9bbd3;--line:#324255;--blue:#9abaff;--tint:#263b61;--green:#6fe0b1;--ok:#153e37;--warn:#45351e;--amber:#ffc779;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+aside{background:#122139;color:white;width:212px;position:fixed;inset:0 auto 0 0;padding:26px 15px;display:flex;flex-direction:column;gap:6px}
+b{font-weight:620}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.8px}h2{font-size:16px;letter-spacing:-.25px}
+.logo{font-size:21px;letter-spacing:-.8px;display:flex;align-items:center;gap:9px;margin:0 10px 24px}.logo i{color:#74ead1;font-style:normal}
+button,input,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 11px;background:var(--card);color:inherit;max-width:100%}
+button{cursor:pointer;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:20px}
+button:hover{border-color:var(--blue);color:var(--blue)}.primary,.primary:hover{color:white;background:#295ee1;border-color:#295ee1}
+aside button{justify-content:start;padding:12px;color:#c5d3e6;background:none;border:none;gap:13px}aside button:hover,aside .active{color:white;background:#293f60}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+main{max-width:1150px;margin-left:212px;padding:30px clamp(18px,4vw,60px) 90px}
+header,.row,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin-bottom:22px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:14px 0;overflow:hidden}
+.pad,.bar{padding:17px 19px}.row{padding:13px 19px;border-top:1px solid var(--line)}.row:first-child{border:0}
+small,.sub{color:var(--sub);font-size:13px;display:block}
+.tag{font-size:12px;font-weight:600;background:var(--ok);color:var(--green);padding:4px 9px;border-radius:20px;display:inline-block}
+.warn{background:var(--warn);color:var(--amber)}.blue{background:var(--tint);color:var(--blue)}
+.hero{display:flex;align-items:center;gap:22px;padding:22px;background:linear-gradient(115deg,var(--card) 50%,var(--tint))}
+.hero h2{font-size:22px;margin-bottom:3px}.hero svg{width:115px;height:90px;stroke:none;flex-shrink:0}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line)}
+.metrics div{padding:13px 18px;border-right:1px solid var(--line)}.metrics div:last-child{border:0}
+.metrics b{display:block;font-size:15px;margin-top:3px}
+.drop{text-align:center;border:1.5px dashed var(--blue);background:var(--tint);border-radius:13px;padding:25px;display:block;cursor:pointer;color:var(--blue)}
+.drop svg{width:30px;height:30px}.tools{display:flex;gap:5px;flex-wrap:wrap}.tools button{padding:6px 9px;font-size:13px}
+label{display:block;color:var(--sub);font-size:13px}label input,label select{display:block;width:100%;margin-top:5px;color:var(--ink);font-size:14px}
+form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+dialog{width:min(710px,95vw);background:var(--card);color:inherit;border:1px solid var(--line);border-radius:16px;padding:19px}dialog::backdrop{background:#06132988}
+dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;background:#eee}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;font-size:12px}
+#toast{position:fixed;bottom:85px;left:50%;transform:translateX(-50%);background:#172944;color:white;border-radius:10px;padding:12px 16px;z-index:5;min-width:230px;text-align:center}
+@media(max-width:760px){aside{inset:auto 0 0;width:100%;padding:5px 2px calc(5px + env(safe-area-inset-bottom));flex-direction:row;gap:0;z-index:2}aside button{flex:1;min-width:0;flex-direction:column;font-size:10px;gap:4px;padding:7px 0}.logo{display:none}main{margin:0;padding:18px 12px 105px}.metrics{grid-template-columns:1fr 1fr}.metrics div{padding:9px 14px}.hero{padding:15px;gap:12px}.hero svg{width:75px;height:68px}.hero h2{font-size:18px}.row,.bar,.pad{padding:12px}.tools{width:100%}h1{font-size:22px}.row .grow{min-width:110px}header{margin-bottom:15px}.row small{font-size:12px}}
+</style>
+<aside id="nav"></aside><main id="main"></main><dialog id="modal"></dialog><div hidden id="toast"></div>
+<script>
+const $=id=>document.getElementById(id), main=$('main'),modal=$('modal')
+const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6z M17 11.5h1','M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3','M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2','M2 12h5l3-9 4 18 3-9h5','M3 7h3m4 0h11M3 17h11m4 0h3M6 5h4v4H6zM14 15h4v4h-4z','M12 3v18M3 12h18','M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11','M12 16V3m-5 5 5-5 5 5M3 16v5h18v-5']
+const icon=i=>'<svg viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const btn=(label,fn,cls='')=>'<button class="'+cls+'" onclick="'+fn+'">'+label+'</button>'
+const date=t=>new Date(t*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+const tag=(s,c='')=>'<span class="tag '+c+'">'+esc(s)+'</span>'
+const card=(title,body,extra='')=>'<section class="card"><div class="bar"><h2 class="grow">'+title+'</h2>'+extra+'</div>'+body+'</section>'
+const row=(a,b,c='')=>'<div class="row"><div class="grow"><b>'+a+'</b><small>'+b+'</small></div>'+c+'</div>'
+const pages=['Overzicht','Printen','Wachtrij','Historie','Diagnose','Instellingen']
+let S,page=0,search='',busy=false,timer,seq=0
+document.body.classList.toggle('dark',localStorage.dark==='true')
+function toast(t){clearTimeout(timer);$('toast').hidden=false;$('toast').textContent=t;timer=setTimeout(()=>$('toast').hidden=true,4300)}
+async function api(url,data,name){
+ let r=await fetch('/'+url,data===undefined?{}:{method:'POST',headers:{'X-CUPSLink':'1','Content-Type':name?'application/octet-stream':'application/json',...(name?{'X-Name':encodeURIComponent(name)}:{})},body:name?data:JSON.stringify(data)})
+ if(r.status===401){S=null;login();throw Error('Log in om verder te gaan')}
+ if(!r.ok){let e=await r.json().catch(()=>({}));throw Error(e.detail||'Verzoek mislukt ('+r.status+')')}
+ return r.json()
+}
+function login(){
+ modal.close();$('nav').innerHTML='';main.innerHTML='<section class="card pad" style="max-width:390px;margin:12vh auto"><h1>CUPSLink</h1><p class="sub">Aanmelden als beheerder</p><form style="display:block" onsubmit="sign(event)"><p><input style="margin:18px 0;width:100%" required autocomplete="current-password" id="pw" type="password" placeholder="CUPSLink-wachtwoord"></p><button class="primary">Inloggen</button></form></section>'
+}
+async function sign(e){e.preventDefault();try{await api('login',{password:$('pw').value});refresh()}catch(e){toast(e.message)}}
+async function refresh(){let n=++seq;try{let fresh=await api('state');if(n!==seq)return;S=fresh;render()}catch(e){if(S)toast('Server niet bereikbaar · gegevens mogelijk verouderd')}}
+function go(i){if(!S)return;page=i;search='';render();scrollTo(0,0)}
+async function action(a,id,more={}){
+ if(['cancel','release','stop','fix','enable','avahi','guest'].includes(a)&&!confirm(({guest:'Gasttoegang wijzigen? Gasten op je netwerk kunnen alle documenten bekijken, printen en de lokale wachtrij wijzigen.',fix:'Losse slotregel verwijderen na back-up en controle?',release:'Heb je CUPS en de uitvoer gecontroleerd? Dit sluit de controle af zonder herdruk.',avahi:'Avahi op de server herstarten?',enable:'De Epson-wachtrij in CUPS hervatten?'})[a]||'Opdracht annuleren?'))return
+ try{let v=await api('action',{a,id,...more});await refresh()
+ if(typeof v==='string'){modal.innerHTML='<h2>Serveruitvoer</h2><pre>'+esc(v)+'</pre>'+btn('Sluiten','modal.close()');modal.showModal()}
+ if(a==='copy'){go(1);edit(v)}
+ }catch(e){toast(e.message)}
+}
+const jobBtn=(t,a,i)=>btn(t,"action('"+a+"',"+i+")")
+function job(j){
+ let i=j.id,s=j.state,w=['Wacht','Gepauzeerd'].includes(s),draft=s==='Concept',b=''
+ if(w||draft)b=btn(draft?'Printopties':'Aanpassen','edit('+i+')',draft?'primary':'')
+ if(w)b+=jobBtn('↑','up',i)+jobBtn('↓','down',i)+(s==='Wacht'?jobBtn('Pauze','hold',i):jobBtn('Hervat','resume',i))
+ if(w||draft)b+=jobBtn('Annuleer','cancel',i)
+ if(s==='Bij CUPS'&&S.admin)b+=jobBtn('Annuleer','stop',i)
+ if(s==='Controle'&&S.admin)b+=jobBtn('Controle afsluiten','release',i)
+ if(['Voltooid','Mislukt','Geannuleerd'].includes(s)&&j.available)b+=jobBtn('Opnieuw','copy',i)
+ if(j.available&&!draft)b+=btn('PDF',"window.open('/pdf/"+i+"','_blank','noopener')")
+ let label=s==='Wacht'&&!S.status.usb?'Wacht op printer':s
+ return row(esc(j.name),'#'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
+}
+const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
+function render(){
+ let p=S.status,active=S.jobs.filter(j=>!['Voltooid','Geannuleerd','Mislukt','Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).reverse()
+ $('nav').innerHTML='<div class="logo">'+icon(1)+'<span>CUPS<i>Link</i></span></div>'+pages.map((t,i)=>btn(icon(i)+(i===5?'Beheer':t),'go('+i+')',page===i?'active':'')).join('')
+ let h='<header><h1 class="grow">'+pages[page]+'</h1>'+btn(icon(7),"document.body.classList.toggle('dark');localStorage.dark=document.body.classList.contains('dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'
+ if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
+ if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
+ if(S.pause)h+=tag('Doorsturen gepauzeerd','warn')
+ if(active.some(j=>j.state==='Controle'))h+=tag('Controle nodig · wachtrij geblokkeerd','warn')
+ const queue=card('Lokale wachtrij · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
+ const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>row(esc(x.msg),date(x.ts))).join('')||row('Nog geen gebeurtenissen',''))
+ if(page===0){
+ h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn')+'<h2>Epson XP-322</h2><p class="sub">'+(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.'))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div></section>'
+ if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.config||p.error||'Avahi niet actief'),'Bekijk de diagnose voor meer informatie',btn('Diagnose','go(4)')))
+ h+=queue+events(4)
+ }
+ if(page===1)h+='<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
+ if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
+ if(page===3)h+='<input id="find" placeholder="Zoek naam, nummer of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'+card('CUPSLink',history.filter(matches).map(job).join('')||row('Geen resultaten',''))+card('Via andere apparaten',S.remote.filter(matches).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
+ if(page===4)h+=card('Printer en server',row('CUPS · '+esc(p.device),esc(p.error||p.info||'')+' '+esc(p.reason),S.admin&&p.device==='Gestopt'?jobBtn('Hervat','enable',0):'')+row('Epson USB',!p.usb?'Wacht op verbinding':p.usb==='on'?'Verbonden · automatische USB-slaap uit':'Verbonden · USB-slaap toegestaan')+row('Netwerkdetectie',p.avahi?'Avahi draait':'Avahi niet actief',S.admin?jobBtn('Herstart Avahi','avahi',0):'')+row('Configuratie',esc(p.config||'Geen losse privacyregel gevonden'),S.admin?'<div class="tools">'+jobBtn('Valideren','check',0)+(p.config?.startsWith('Losse')?jobBtn('Herstellen','fix',0):'')+'</div>':'')+row('Systeemlogs','CUPS-verzoeken, fouten en USB-meldingen',S.admin?jobBtn('Bekijken','logs',0):''))+events(300)
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.0','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
+ main.innerHTML=h
+ if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
+}
+function matches(j){return [j.name,j.id,j.state].join(' ').toLowerCase().includes(search.toLowerCase())}
+function remoteRow(j){return row(esc(j.name),'CUPS #'+j.id+' · '+date(j.created),tag(j.state,'blue'))}
+async function upload(files){
+ if(busy)return
+ busy=true;render();let ids=[]
+ for(let f of Array.from(files)){try{ids.push(await api('upload',f,f.name))}catch(e){toast(f.name+' · '+e.message)}}
+ busy=false;await refresh();if(ids.length===1)edit(ids[0])
+}
+function edit(id,all=false){
+ let j=S.jobs.find(j=>j.id===id),opts=JSON.parse(j.options),ids=all?S.jobs.filter(x=>x.state==='Concept').map(x=>x.id):[id]
+ let fields=[['media','Papier',{A4:'A4',A5:'A5',Letter:'Letter','4x6':'10 × 15 cm'}],['ColorModel','Kleur',{RGB:'Kleur',Gray:'Grijstinten'}],['orientation-requested','Richting',{3:'Staand',4:'Liggend'}],['number-up','Per vel',{1:1,2:2,4:4,6:6,9:9,16:16}],['print-quality','Kwaliteit',{3:'Concept',4:'Normaal',5:'Hoog'}],['fit-to-page','Schaal',{true:'Passend maken'}]]
+ modal.innerHTML='<div class="bar"><h2 class="grow">'+(all?ids.length+' bestanden · eerste voorbeeld':esc(j.name))+'</h2>'+btn('Sluiten','modal.close()')+'</div><img alt="Voorbeeld" id="preview" src="/preview/'+id+'/1"><div class="tools">'+btn('‹','flip(-1)')+'<span id="pn">1 / '+j.pages+'</span>'+btn('›','flip(1)')+'</div><form id="options"><label>Exemplaren<input name="copies" type="number" value="1" min="1" max="50" required></label><label>Pagina’s<input name="page-ranges" placeholder="Alle of 1-3,5"></label>'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"><option value="">Standaard</option>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar">'+btn('Profiel laden','profile(false)')+btn('Profiel bewaren','profile(true)')+'<span class="grow"></span><button class="primary" form="options">'+(j.state==='Concept'?'In wachtrij plaatsen':'Opslaan')+'</button></div><small id="issue"></small>'
+ let current=1;window.flip=delta=>{current=Math.max(1,Math.min(j.pages,current+delta));$("preview").src="/preview/"+id+"/"+current;$("pn").textContent=current+" / "+j.pages};setopts(opts);modal.showModal()
+ $('options').onsubmit=async e=>{e.preventDefault();let opts=Object.fromEntries([...new FormData(e.target)].filter(([k,v])=>v));let submit=e.submitter;submit.disabled=true
+ try{await api('action',all?{a:'batch',ids,opts}:{a:j.state==='Concept'?'send':'edit',id,opts});modal.close();await refresh();go(2)}catch(err){$('issue').textContent=err.message;submit.disabled=false;await refresh()}}
+}
+function setopts(o){for(let [k,v] of Object.entries(o))if($('options').elements[k])$('options').elements[k].value=v}
+function profile(save){if(save){let o=Object.fromEntries(new FormData($('options')));delete o['page-ranges'];localStorage.profile=JSON.stringify(o);$('issue').textContent='Profiel bewaard op dit apparaat'}else setopts(JSON.parse(localStorage.profile||'{}'))}
+refresh();setInterval(()=>{if(S&&!modal.open&&!busy&&!document.hidden)refresh()},6000)
+</script></html>

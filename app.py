@@ -1,0 +1,319 @@
+import os, re, secrets, hashlib, subprocess, sqlite3, threading, time, shutil, tempfile, json
+from pathlib import Path
+from contextlib import contextmanager, closing
+from fastapi import FastAPI, Request, HTTPException, Body
+from fastapi.responses import FileResponse, Response
+from PIL import Image, ImageOps
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.pagesizes import A4
+import textwrap
+
+os.umask(0o077)
+root=Path(os.environ.get("STATE_DIRECTORY","data")).resolve()
+root.mkdir(exist_ok=True)
+printer=os.getenv('QUEUE','EPSON_XP-322_323_325_Series')
+demo=os.getenv("DEMO")=="1"
+lock=threading.RLock()
+app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+sessions={}
+tries={}
+status={}
+remote=[]
+@contextmanager
+def db():
+    with lock, closing(sqlite3.connect(root/'jobs.db')) as d, d:
+        d.row_factory=sqlite3.Row
+        yield d
+
+with db() as d:
+    d.executescript("""
+    CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token TEXT UNIQUE,state TEXT,created INTEGER,updated INTEGER,options TEXT,cid INTEGER,pos INTEGER,detail TEXT,pages INTEGER);
+    CREATE TABLE IF NOT EXISTS events(ts INTEGER,msg TEXT);
+    CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
+    """)
+def now(): return int(time.time())
+def event(d,msg): d.execute("INSERT INTO events VALUES(?,?)",(now(),msg))
+def get(d,k,default=''):
+    r=d.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone()
+    return r[0] if r else default
+def put(d,k,v): d.execute('REPLACE INTO settings VALUES(?,?)',(k,v))
+def digest(p,s): return hashlib.pbkdf2_hmac('sha256',p.encode(),s.encode(),600000).hex()
+def password(p):
+    if len(p)<12: raise ValueError("Minimaal 12 tekens")
+    salt=secrets.token_hex(16)
+    with db() as d: put(d,'pass',salt+digest(p,salt))
+    sessions.clear()
+
+def file(r): return root/(r['token']+'.pdf')
+pending=('Wacht','Gepauzeerd')
+live=('Overdracht','Bij CUPS','Controle')
+done=('Voltooid','Geannuleerd','Mislukt')
+def change(d,r,state,detail='',cid=None):
+    if (r['state'],r['detail'],r['cid'])==(state,detail,cid): return
+    d.execute("UPDATE jobs SET state=?,detail=?,cid=?,updated=? WHERE id=?",(state,detail,cid,now(),r['id']))
+    event(d,f"#{r['id']} · {state} {detail}")
+def add(d,name,path,opt,pages,state='Concept'):
+    token=secrets.token_hex(16)
+    i=d.execute("INSERT INTO jobs(name,token,state,created,updated,options,pos,detail,pages) VALUES(?,?,?,?,?,?,(select coalesce(max(pos),0)+1 from jobs),'',?)",(name,token,state,now(),now(),json.dumps(opt),pages)).lastrowid
+    shutil.copyfile(path,root/(token+'.pdf'))
+    event(d,f"#{i} · {state} · {name}")
+    return i
+
+def usb():
+    for path in Path('/sys/bus/usb/devices').glob('*/idVendor'):
+        try:
+            if path.read_text().strip()=='04b8' and (path.parent/'idProduct').read_text().strip()=='08bf':
+                return (path.parent/'power/control').read_text().strip()
+        except OSError: continue
+    return ''
+def connection():
+    import cups
+    return cups.Connection(host='/run/cups/cups.sock')
+states={3:'Wacht',4:'Vastgehouden',5:'Verwerken',6:'Gestopt',7:'Geannuleerd',8:'Mislukt',9:'Voltooid'}
+def cycle(c,p,jobs,connected):
+    global remote
+    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-printer-uri','').endswith('/'+printer) and not str(v.get('job-name','')).startswith('CL-')][:200]
+    with db() as d:
+        r=d.execute("SELECT * FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1").fetchone()
+        if r:
+            title='CL-'+r['token']
+            cid=r['cid'] or next((k for k,j in jobs.items() if j.get('job-name')==title),None)
+            j=jobs.get(cid)
+            if not j and cid:
+                try: j=c.getJobAttributes(cid)
+                except Exception:
+                    change(d,r,'Controle','CUPS kan de opdracht niet meer vinden',cid)
+                    return
+            if not j or j.get('job-name',title)!=title:
+                change(d,r,'Controle','Overdracht onzeker. Controleer de uitvoer.',cid)
+                return
+            state=j.get('job-state')
+            msg=str(j.get('job-state-message') or states.get(state,''))
+            if state not in (7,8,9) and now()-r['updated']>900: msg+=' · Controleer voortgang'
+            elif state not in (7,8,9) and r['detail']==msg+' · Controleer voortgang': msg=r['detail']
+            change(d,r,states[state] if state in (7,8,9) else 'Bij CUPS',msg,cid)
+            return
+        if shutil.disk_usage(root).free<128*1024**2: return
+        if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1': return
+        r=d.execute("SELECT * FROM jobs WHERE state='Wacht' ORDER BY pos LIMIT 1").fetchone()
+        if not r: return
+        change(d,r,'Overdracht')
+    # Commit the unique ticket before crossing the process boundary.
+    try:
+        cid=c.printFile(printer,str(file(r)),'CL-'+r['token'],json.loads(r['options']))
+    except Exception as e:
+        with db() as d: change(d,r,'Controle',str(e))
+    else:
+        with db() as d: change(d,r,'Bij CUPS','Ontvangen',cid)
+
+def clean():
+    with db() as d:
+        for r in d.execute("SELECT * FROM jobs WHERE state IN ('Concept','Voltooid','Geannuleerd','Mislukt')"):
+            age=now()-r['updated']
+            if age>={'Concept':86400,'Geannuleerd':0,'Voltooid':86400*int(get(d,'days','7')),'Mislukt':2592000}[r['state']]:
+                file(r).unlink(missing_ok=True)
+                if r['state']=='Concept' or age>31536000: d.execute("DELETE FROM jobs WHERE id=?",(r['id'],))
+        d.execute("DELETE FROM events WHERE ts<?",(now()-2592000,))
+        tokens={r[0] for r in d.execute('SELECT token FROM jobs')}
+        for path in root.glob('*.pdf'):
+            if path.stem not in tokens: path.unlink(missing_ok=True)
+
+def worker():
+    previous=None
+    n=0
+    while True:
+        try:
+            if n%60==0: clean()
+            n+=1
+            power=usb()
+            status.update(usb=power,space=shutil.disk_usage(root).free//1048576,checked=now())
+            if n%10==1:
+                status['avahi']=subprocess.run(['systemctl','is-active','--quiet','avahi-daemon'],timeout=3,stderr=subprocess.DEVNULL).returncode==0
+                try: status['config']='Losse JobPrivateValues gevonden' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
+                except OSError: status['config']='Configuratie niet leesbaar'
+            c=connection()
+            p=c.getPrinterAttributes(printer)
+            status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info=p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
+            jobs=c.getJobs(which_jobs='all',requested_attributes=['job-name','job-state','job-state-message','job-printer-uri','time-at-creation'])
+            cycle(c,p,jobs,power)
+        except Exception as e:
+            status.update(cups=False,error=str(e),device='Onbekend',ready=False)
+        key=(status.get('cups'),status.get('usb'),status.get('device'),status.get('error'),status.get('avahi'))
+        if previous!=key:
+            with db() as d: event(d,('USB verbonden' if key[1] else 'USB afwezig')+' · '+str(key[2])+' '+str(key[3] or '')+' · Avahi '+('actief' if key[4] else 'inactief'))
+            previous=key
+        time.sleep(5)
+
+@app.on_event("startup")
+def start():
+    if demo: status.update(usb='',cups=True,device='Gereed',ready=True,space=8192,avahi=True,config='',info='',reason=[])
+    else: threading.Thread(target=worker,daemon=True).start()
+
+@app.middleware('http')
+async def guard(req:Request,call_next):
+    if req.method=='POST':
+        if req.headers.get('x-cupslink')!='1' or req.headers.get('origin',str(req.base_url).rstrip('/'))!=str(req.base_url).rstrip('/'): return Response(status_code=403)
+        if not req.headers.get('content-length','').isdigit() or int(req.headers['content-length'])>52*1024**2: return Response(status_code=413)
+    token=req.cookies.get('cl','')
+    req.state.admin=sessions.get(token,0)>now()
+    with db() as d: guest=get(d,'guest')=='1'
+    if req.url.path not in ('/','/login') and not (req.state.admin or guest): return Response(status_code=401)
+    res=await call_next(req)
+    res.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"frame-ancestors 'self'; base-uri 'none'; form-action 'self'"})
+    return res
+@app.get('/')
+def home(): return FileResponse(Path(__file__).with_name('index.html'))
+
+@app.post('/login')
+def login(req:Request,data:dict):
+    ip=req.client.host
+    tries[ip]=[t for t in tries.get(ip,[]) if t>now()-300]
+    if len(tries[ip])>=6: raise HTTPException(429,'Probeer over vijf minuten opnieuw')
+    tries[ip].append(now())
+    with db() as d: h=get(d,'pass')
+    if not h or not secrets.compare_digest(h[32:],digest(str(data.get('password','')),h[:32])): raise HTTPException(403,'Onjuist CUPSLink-wachtwoord')
+    tries.pop(ip,None)
+    t=secrets.token_urlsafe(32)
+    sessions[t]=now()+43200
+    res=Response('true')
+    res.set_cookie('cl',t,httponly=True,samesite='strict',secure=req.url.scheme=='https')
+    return res
+@app.post('/logout')
+def logout(req:Request):
+    sessions.pop(req.cookies.get('cl'),None)
+    return True
+
+@app.get('/state')
+def read(req:Request):
+    with db() as d:
+        rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
+        return dict(admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+
+@app.get('/pdf/{i}')
+def pdf(i:int):
+    with db() as d:
+        r=d.execute('SELECT * FROM jobs WHERE id=?',(i,)).fetchone()
+        if not r or not file(r).exists(): raise HTTPException(404)
+        return FileResponse(file(r),media_type='application/pdf')
+
+def convert(src,ext):
+    out=src.with_suffix('.pdf')
+    if ext=='.pdf': pass
+    elif ext in ('.png','.jpg','.jpeg','.webp'):
+        with Image.open(src,formats=['JPEG','PNG','WEBP']) as im:
+            if im.width*im.height>32000000: raise ValueError()
+            im=ImageOps.exif_transpose(im).convert('RGBA')
+            bg=Image.new('RGB',im.size,'white')
+            bg.paste(im,mask=im.getchannel('A'))
+            bg.save(out,resolution=150)
+    elif ext=='.txt':
+        if src.stat().st_size>500000: raise ValueError()
+        c=Canvas(str(out),pagesize=A4)
+        y=800
+        for line in src.read_text('utf-8-sig').splitlines() or ['']:
+            for part in textwrap.wrap(line,85) or ['']:
+                if y<40: c.showPage(); y=800
+                c.setFont('Courier',10)
+                c.drawString(40,y,part)
+                y-=14
+        c.save()
+    elif ext in ('.docx','.xlsx','.pptx','.odt','.ods','.odp'):
+        # Run office in an isolated filesystem without network or app data.
+        subprocess.run(['bwrap','--unshare-all','--die-with-parent','--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64','--symlink','usr/bin','/bin','--ro-bind','/etc/fonts','/etc/fonts','--ro-bind','/etc/libreoffice','/etc/libreoffice','--ro-bind','/etc/alternatives','/etc/alternatives','--dev','/dev','--proc','/proc','--tmpfs','/tmp','--bind',str(src.parent),'/work','--chdir','/work','--setenv','HOME','/tmp','/usr/bin/libreoffice','--headless','--convert-to','pdf',src.name],timeout=55,check=True)
+    else: raise ValueError()
+    info=subprocess.check_output(['/usr/bin/pdfinfo',str(out)],env={'LC_ALL':'C'},timeout=12,stderr=subprocess.DEVNULL).decode(errors='replace')
+    if re.search('Encrypted:\\s+yes',info): raise ValueError()
+    return out,int(re.search(r'Pages:\s+(\d+)',info)[1])
+
+@app.post('/upload')
+def upload(req:Request,body:bytes=Body(...)):
+    from urllib.parse import unquote
+    name=Path(unquote(req.headers.get('x-name',''))).name[:180]
+    if not body or len(body)>50*1024**2 or shutil.disk_usage(root).free<512*1024**2: raise HTTPException(400,'Controleer bestandsgrootte en vrije ruimte')
+    with tempfile.TemporaryDirectory() as tmp:
+        ext=Path(name).suffix.lower()
+        src=Path(tmp)/('document'+ext)
+        src.write_bytes(body)
+        try: path,pages=convert(src,ext)
+        except Exception: raise HTTPException(400,'Conversie mislukt. Probeer een onbeveiligde PDF.')
+        with db() as d: return add(d,name,path,{},pages)
+
+def validate(opts,pages):
+    if not isinstance(opts,dict): raise HTTPException(400,"Ongeldige opties")
+    choices={'media':['A4','A5','Letter','4x6'],'ColorModel':['Gray','RGB'],'orientation-requested':['3','4'],'number-up':['1','2','4','6','9','16'],'copies':list(map(str,range(1,51))),'print-quality':['3','4','5'],'fit-to-page':['true'],'sides':['one-sided','two-sided-long-edge','two-sided-short-edge']}
+    for k,v in opts.items():
+        if k=='page-ranges' and isinstance(v,str) and re.fullmatch(r'\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*',str(v)) and len(v)<120:
+            for a in v.split(','):
+                ns=list(map(int,a.split('-')))
+                if not 1<=ns[0]<=ns[-1]<=pages: raise HTTPException(400,'Paginanummer buiten bereik')
+        elif v not in choices.get(k,[]): raise HTTPException(400,'Controleer '+k)
+    return opts
+
+def helper(action):
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(12)
+            s.connect('/run/cupslink-admin.sock')
+            s.sendall(action.encode()+b'\n')
+            return s.makefile().read()
+    except OSError: raise HTTPException(503,'Lokale beheerfunctie niet beschikbaar')
+
+@app.post('/action')
+def act(req:Request,data:dict):
+    a=data.get('a')
+    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a in ('logs','check','fix','enable','avahi'):
+        result=helper(a)
+        if a!='logs':
+            with db() as d: event(d,'Beheer · '+a+' · '+result[:250])
+        return result
+    with db() as d:
+        if a=='batch':
+            ids=data.get('ids')
+            if not isinstance(ids,list) or not ids or not all(type(i)==int for i in ids):
+                raise HTTPException(400,'Ongeldige selectie')
+            for i in ids:
+                r=d.execute("SELECT * FROM jobs WHERE state='Concept' AND id=?",(i,)).fetchone()
+                if not r: raise HTTPException(409,'Selectie gewijzigd')
+                opts=validate(data['opts'],r['pages'])
+                d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),i))
+                change(d,r,'Wacht')
+            return True
+        if a in ('guest','pause'):
+            put(d,a,'0' if get(d,a)=='1' else '1')
+            event(d,('Gasttoegang' if a=='guest' else 'Wachtrij pauzeren')+' · '+('aan' if get(d,a)=='1' else 'uit'))
+            return True
+        if a=='days' and str(data.get('v')) in ['0','1','7','30']:
+            put(d,'days',str(data['v']))
+            return True
+        r=d.execute('SELECT * FROM jobs WHERE id=?',(data.get('id'),)).fetchone()
+        if not r: raise HTTPException(404,'Opdracht ontbreekt')
+        s=r['state']
+        if a=='copy' and s in done and file(r).exists(): return add(d,r['name'],file(r),json.loads(r['options']),r['pages'])
+        if a in ('edit','send') and s in (*pending,'Concept'):
+            opts=validate(data['opts'],r['pages'])
+            d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),r['id']))
+            if s=='Concept' and a=='send': change(d,r,'Wacht')
+        elif a=='hold' and s=='Wacht': change(d,r,'Gepauzeerd')
+        elif a=='resume' and s=='Gepauzeerd': change(d,r,'Wacht')
+        elif a=='cancel' and s in (*pending,'Concept'): change(d,r,'Geannuleerd')
+        elif a=='release' and s=='Controle': change(d,r,'Mislukt','Controle afgesloten door beheerder',r['cid'])
+        elif a=='stop' and s=='Bij CUPS':
+            try: connection().cancelJob(r['cid'])
+            except Exception as e: raise HTTPException(409,str(e))
+            event(d,'Annulering aangevraagd bij CUPS')
+        elif a in ('up','down') and s in pending:
+            order='< ? ORDER BY pos DESC' if a=='up' else '> ? ORDER BY pos'
+            other=d.execute("SELECT * FROM jobs WHERE state IN ('Wacht','Gepauzeerd') AND pos "+order+' LIMIT 1',(r['pos'],)).fetchone()
+            if other: d.executemany("UPDATE jobs SET pos=? WHERE id=?",[(r['pos'],other['id']),(other['pos'],r['id'])])
+        else: raise HTTPException(409,'Status gewijzigd. Vernieuw de lijst.')
+        return True
+
+@app.get('/preview/{i}/{page}')
+def preview(i:int,page:int):
+    with db() as d:
+        r=d.execute('SELECT * FROM jobs WHERE id=?',(i,)).fetchone()
+        if not r or not file(r).exists() or not 1<=page<=r['pages']: raise HTTPException(404)
+    png=subprocess.check_output(['/usr/bin/pdftoppm','-singlefile','-f',str(page),'-scale-to','1000','-png',str(file(r))],timeout=15)
+    return Response(png,media_type='image/png')

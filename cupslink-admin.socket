@@ -1,0 +1,10 @@
+[Unit]
+Description=CUPSLink lokale beheeracties
+[Socket]
+ListenStream=/run/cupslink-admin.sock
+SocketUser=root
+SocketGroup=cupslink
+SocketMode=0660
+Accept=yes
+[Install]
+WantedBy=sockets.target
