@@ -85,17 +85,37 @@ def parse(text):
     # Epson can print in black for a limited time when only a colour is empty.
     black=bool(error and error[1]=='Ink out' and ink.get('Zwart',0)>0)
     return dict(state=state[1].strip(),error=msg,black=black,ink=ink,checked=now())
+# IEEE 1284.4 (D4) Exit transaction: header for socket 0 plus command 0x08.
+D4_EXIT=bytes([0,0,0,7,1,0,8])
+def leave_d4(device):
+    """escputil opens a D4 session but never exits it, which blocks the next status read and print data."""
+    import select
+    fd=os.open(device,os.O_RDWR|os.O_NONBLOCK)
+    try:
+        if not select.select([],[fd],[],2)[1]: return False
+        os.write(fd,D4_EXIT)
+        reply=b''
+        while len(reply)<8 and select.select([fd],[],[],2)[0]:
+            chunk=os.read(fd,64)
+            if not chunk: break
+            reply+=chunk
+        return reply[:4]==bytes([0,0,0,8]) and reply[6:7]==b'\x88'
+    except OSError: return False
+    finally: os.close(fd)
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
     status['why']='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.'
     for node in Path('/sys/class/usbmisc').glob('lp*'):
         try:
             if ((node/'device').resolve().parent/'idVendor').read_text().strip()!='04b8': continue
-            p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r','/dev/usb/'+node.name],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'LC_ALL':'C'},timeout=15)
+            device='/dev/usb/'+node.name
+            if status.get('stale'): leave_d4(device)
+            p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r',device],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'LC_ALL':'C'},timeout=15)
         except (OSError,subprocess.TimeoutExpired) as e:
             status['why']='Uitlezen mislukt: '+type(e).__name__
             continue
         found=parse(p.stdout.decode(errors='replace'))
+        status['stale']=not leave_d4(device)
         if found: return found
         lines=p.stderr.decode(errors='replace').strip().splitlines()
         status['why']='Printer gaf geen status: '+(lines[-1][:200] if lines else 'geen uitvoer')
@@ -345,9 +365,9 @@ def act(req:Request,data:dict):
         if a.startswith('sleep'): status['usb']=usb()
         if a!='logs':
             names={'fix':'Configuratie herstellen','enable':'Wachtrij hervatten','avahi':'Avahi herstarten','cups':'CUPS herstarten'}
-            short=explain(result) if a=='check' else ' · '.join(filter(None,(names.get(a),result.strip()[:250])))
+            short=explain(result) if a=='check' else 'CUPS-configuratie hersteld. Herstart CUPS om de wijziging te laden.' if a=='fix' and 'Opgeslagen' in result else ' · '.join(filter(None,(names.get(a),result.strip()[:250])))
             with db() as d: event(d,short)
-            if a=='check': return short+'\n\nTechnische details\n'+result
+            if a in ('check','fix'): return short+'\n\nTechnische details\n'+result
         return result
     with db() as d:
         if a=='batch':

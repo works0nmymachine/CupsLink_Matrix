@@ -131,6 +131,10 @@ class TestQueue(unittest.TestCase):
         e=self.client.get('/state').json()['events'][0]['msg']
         self.assertIn('wordt genegeerd',e)
         self.assertNotIn('Unknown',e)
+        app.helper=lambda a:'"/etc/cups/cupsd.conf" is OK.\nOpgeslagen. Back-up x'
+        try: self.act('fix')
+        finally: app.helper=old
+        self.assertTrue(self.client.get('/state').json()['events'][0]['msg'].startswith('CUPS-configuratie hersteld'))
         self.assertIn('in orde',app.explain('"/etc/cups/cupsd.conf" is OK.'))
     def test_probe_reason(self):
         self.assertIsNone(app.probe()) if not list(app.Path('/sys/class/usbmisc').glob('lp*')) else None
@@ -168,6 +172,19 @@ class TestQueue(unittest.TestCase):
         self.act('black',first)
         app.cycle(self.c,self.p,{},True)
         self.assertEqual(len(sent),1)
+    def test_leave_d4(self):
+        import socket
+        a,b=socket.socketpair()
+        old=app.os.open
+        app.os.open=lambda path,flags: os.dup(b.fileno())
+        try:
+            a.sendall(bytes([0,0,0,8,1,0,0x88,0]))
+            self.assertTrue(app.leave_d4('/dev/usb/lp0'))
+            self.assertEqual(a.recv(16),app.D4_EXIT)
+            self.assertFalse(app.leave_d4('/dev/usb/lp0'))
+        finally:
+            app.os.open=old
+            a.close();b.close()
     def test_inspect(self):
         calls=[]
         old=app.probe
