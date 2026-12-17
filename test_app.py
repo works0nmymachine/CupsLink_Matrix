@@ -11,6 +11,19 @@ class Printer:
         self.titles.append(title)
         return 133
 
+epson='''Printer Name: Unknown
+Status: Error
+Error: Ink out
+Ink Levels:
+                Ink color       Percent remaining
+              Photo Black                      52
+                   Yellow                       9
+                  Magenta                      18
+                     Cyan                       0
+
+Job Name: unknown
+'''
+idle=dict(state='Idle',error='',ink={},checked=0)
 class TestQueue(unittest.TestCase):
     def setUp(self):
         with app.db() as d:
@@ -22,6 +35,7 @@ class TestQueue(unittest.TestCase):
         self.assertEqual(self.client.get('/state').status_code,401)
         self.assertEqual(self.client.post('/login',json={'password':'example-only-123'}).status_code,200)
         self.c=Printer()
+        app.status.update(ink=None,asked=0)
         self.p={'printer-is-accepting-jobs':True,'printer-state':3}
     def upload(self,data=b'Hello',name='test.txt'):
         r=self.client.post('/upload',content=data,headers={'Content-Type':'application/octet-stream','X-Name':name})
@@ -44,10 +58,60 @@ class TestQueue(unittest.TestCase):
         app.cycle(self.c,self.p,{},True)
         self.assertEqual(self.rows()[1]['cid'],133)
         self.act('resume',j)
-        app.cycle(self.c,self.p,{133:{'job-state':9}},True)
+        self.finish({133:{'job-state':9}},idle)
         self.assertEqual(self.rows()[1]['state'],'Voltooid')
         self.assertEqual(len(self.c.titles),1)
         self.assertEqual(self.act('copy',i).status_code,200)
+    def finish(self,jobs,look,wait=30):
+        app.cycle(self.c,self.p,jobs,True)
+        self.assertEqual([r['state'] for r in self.rows() if r['detail']==app.checking],['Bij CUPS'])
+        with app.db() as d: d.execute('UPDATE jobs SET updated=updated-? WHERE detail=?',(wait,app.checking))
+        app.cycle(self.c,self.p,jobs,True,look)
+    def test_parse(self):
+        r=app.parse(epson)
+        self.assertEqual(r['error'],'Vervang cartridge: Blauw (cyaan)')
+        self.assertEqual(r['ink'],{'Zwart':52,'Geel':9,'Rood (magenta)':18,'Blauw (cyaan)':0})
+        self.assertEqual(app.parse('Status: Idle\n')['error'],'')
+        self.assertIsNone(app.parse(''))
+    def test_printer_error(self):
+        app.status['ink']=app.parse(epson)
+        i=self.upload()
+        self.act('send',i)
+        app.cycle(self.c,self.p,{},True)
+        self.assertFalse(self.c.titles)
+        app.status['ink']=idle
+        app.cycle(self.c,self.p,{},True)
+        self.finish({133:{'job-state':9}},app.parse(epson))
+        self.assertEqual(self.rows()[0]['state'],'Niet geprint')
+        app.clean()
+        self.assertEqual(self.act('copy',i).status_code,200)
+    def test_no_answer(self):
+        i=self.upload()
+        self.act('send',i)
+        app.cycle(self.c,self.p,{},True)
+        self.finish({133:{'job-state':9}},None)
+        self.assertEqual(self.rows()[0]['state'],'Bij CUPS')
+        with app.db() as d: d.execute('UPDATE jobs SET updated=updated-200')
+        app.cycle(self.c,self.p,{133:{'job-state':9}},True)
+        self.assertEqual(self.rows()[0]['state'],'Verstuurd')
+        self.assertEqual(self.act('failed',i).status_code,200)
+        self.assertEqual(self.rows()[0]['state'],'Niet geprint')
+    def test_inspect(self):
+        calls=[]
+        old=app.probe
+        app.probe=lambda: calls.append(1) or app.parse(epson)
+        try:
+            self.assertIsNone(app.inspect({'printer-state':4},{},True))
+            self.assertIsNone(app.inspect(self.p,{9:{'job-state':5}},True))
+            self.assertFalse(calls)
+            self.assertTrue(app.inspect(self.p,{},True)['error'])
+            self.assertIsNone(app.inspect(self.p,{},True))
+            self.act('send',self.upload())
+            app.inspect(self.p,{},True)
+            self.assertEqual(len(calls),2)
+            app.inspect(self.p,{},False)
+            self.assertIsNone(app.status['ink'])
+        finally: app.probe=old
     def test_uncertain(self):
         i=self.upload()
         self.act('send',i)
@@ -58,7 +122,7 @@ class TestQueue(unittest.TestCase):
         for _ in range(3): app.cycle(self.c,self.p,{},True)
         self.assertEqual(self.rows()[0]['state'],'Controle')
         self.assertEqual(len(self.c.titles),1)
-        app.cycle(self.c,self.p,{201:{'job-name':self.c.titles[0],'job-state':9}},True)
+        self.finish({201:{'job-name':self.c.titles[0],'job-state':9}},idle)
         self.assertEqual(self.rows()[0]['state'],'Voltooid')
     def test_batch_rollback(self):
         i=self.upload()

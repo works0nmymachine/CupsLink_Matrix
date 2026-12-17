@@ -7,7 +7,7 @@ python3 -c 'import ipaddress,sys; ip=ipaddress.IPv4Address(sys.argv[1]); assert 
 ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$addr"
 lpstat -v EPSON_XP-322_323_325_Series | grep -i 'usb://EPSON/' >/dev/null || { echo 'Controleer de Epson-wachtrij'; exit 1; }
 apt-get update
-apt-get install -y --no-install-recommends python3-fastapi python3-uvicorn python3-cups python3-pil python3-reportlab poppler-utils openssl bubblewrap
+apt-get install -y --no-install-recommends python3-fastapi python3-uvicorn python3-cups python3-pil python3-reportlab poppler-utils openssl bubblewrap escputil
 if [[ "${2:-}" == "--office" ]]; then
  apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation
 fi

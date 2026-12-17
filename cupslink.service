@@ -6,6 +6,7 @@ Wants=network-online.target cupslink-admin.socket
 [Service]
 User=cupslink
 Group=cupslink
+SupplementaryGroups=lp
 WorkingDirectory=/opt/cupslink
 StateDirectory=cupslink
 StateDirectoryMode=0700

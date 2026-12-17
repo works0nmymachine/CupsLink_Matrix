@@ -47,7 +47,7 @@ def password(p):
 def file(r): return root/(r['token']+'.pdf')
 pending=('Wacht','Gepauzeerd')
 live=('Overdracht','Bij CUPS','Controle')
-done=('Voltooid','Geannuleerd','Mislukt')
+done=('Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt')
 def change(d,r,state,detail='',cid=None):
     if (r['state'],r['detail'],r['cid'])==(state,detail,cid): return
     d.execute("UPDATE jobs SET state=?,detail=?,cid=?,updated=? WHERE id=?",(state,detail,cid,now(),r['id']))
@@ -69,8 +69,54 @@ def usb():
 def connection():
     import cups
     return cups.Connection(host='/run/cups/cups.sock')
+colors={'Black':'Zwart','Photo Black':'Zwart','Cyan':'Blauw (cyaan)','Magenta':'Rood (magenta)','Yellow':'Geel'}
+errors={'Ink out':'Een inktcartridge is leeg','Paper out':'Papier is op','Paper jam':'Papier is vastgelopen','Cover Open':'De klep staat open','Double feed':'Meerdere vellen tegelijk ingevoerd','Miscellaneous paper error':'Papierfout','Fatal Error':'Ernstige printerfout','Maintenance request':'Printer vraagt om onderhoud'}
+def parse(text):
+    state=re.search(r'^Status: (.+)$',text,re.M)
+    if not state: return None
+    error=re.search(r'^Error: (.+)$',text,re.M)
+    ink={colors.get(k,k):int(v) for k,v in re.findall(r'^ +(\S.*?) {2,}(\d+)\s*$',text,re.M)}
+    msg=''
+    if error or state[1]=='Error':
+        msg=errors.get(error[1].strip(),error[1].strip()) if error else 'Onbekende printerfout'
+        empty=[k for k,v in ink.items() if v==0]
+        if error and error[1]=='Ink out' and empty: msg='Vervang cartridge: '+', '.join(empty)
+    return dict(state=state[1].strip(),error=msg,ink=ink,checked=now())
+def probe():
+    # Only call while CUPS is idle: its USB backend needs the same interface.
+    for node in Path('/sys/class/usbmisc').glob('lp*'):
+        try:
+            if ((node/'device').resolve().parent/'idVendor').read_text().strip()!='04b8': continue
+            p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r','/dev/usb/'+node.name],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'LC_ALL':'C'},timeout=15)
+        except (OSError,subprocess.TimeoutExpired): continue
+        found=parse(p.stdout.decode(errors='replace'))
+        if found: return found
+    return None
+def inspect(p,jobs,connected):
+    """Return a fresh printer status when one is needed and CUPS is idle."""
+    if not connected:
+        status['ink']=None
+        status['asked']=0
+        return None
+    if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
+    with db() as d: wanted=d.execute("SELECT 1 FROM jobs WHERE state='Wacht' OR (state='Bij CUPS' AND detail=?)",(checking,)).fetchone()
+    pause=0 if wanted else 60 if (status.get('ink') or {}).get('error') else 600
+    if now()-status.get('asked',0)<pause: return None
+    status['asked']=now()
+    look=probe()
+    if look: status['ink']=look
+    return look
+checking='Verstuurd. Printer wordt gecontroleerd.'
+def confirm(d,r,cid,look):
+    # CUPS reports completed once the data is sent, even if nothing was printed.
+    if r['detail']!=checking: return change(d,r,'Bij CUPS',checking,cid)
+    age=now()-r['updated']
+    if age<10: return
+    if look and look['error']: change(d,r,'Niet geprint',look['error']+'. Kan na herstel alsnog uit de printer komen.',cid)
+    elif look and look['state'] in ('Idle','Sleeping'): change(d,r,'Voltooid','',cid)
+    elif age>(900 if look else 120): change(d,r,'Verstuurd','Printer gaf geen eindstatus. Controleer de uitvoer.',cid)
 states={3:'Wacht',4:'Vastgehouden',5:'Verwerken',6:'Gestopt',7:'Geannuleerd',8:'Mislukt',9:'Voltooid'}
-def cycle(c,p,jobs,connected):
+def cycle(c,p,jobs,connected,look=None):
     global remote
     remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-printer-uri','').endswith('/'+printer) and not str(v.get('job-name','')).startswith('CL-')][:200]
     with db() as d:
@@ -88,13 +134,14 @@ def cycle(c,p,jobs,connected):
                 change(d,r,'Controle','Overdracht onzeker. Controleer de uitvoer.',cid)
                 return
             state=j.get('job-state')
+            if state==9: return confirm(d,r,cid,look)
             msg=str(j.get('job-state-message') or states.get(state,''))
             if state not in (7,8,9) and now()-r['updated']>900: msg+=' · Controleer voortgang'
             elif state not in (7,8,9) and r['detail']==msg+' · Controleer voortgang': msg=r['detail']
             change(d,r,states[state] if state in (7,8,9) else 'Bij CUPS',msg,cid)
             return
         if shutil.disk_usage(root).free<128*1024**2: return
-        if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1': return
+        if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1' or (status.get('ink') or {}).get('error'): return
         r=d.execute("SELECT * FROM jobs WHERE state='Wacht' ORDER BY pos LIMIT 1").fetchone()
         if not r: return
         change(d,r,'Overdracht')
@@ -108,9 +155,9 @@ def cycle(c,p,jobs,connected):
 
 def clean():
     with db() as d:
-        for r in d.execute("SELECT * FROM jobs WHERE state IN ('Concept','Voltooid','Geannuleerd','Mislukt')"):
+        for r in d.execute("SELECT * FROM jobs WHERE state IN ('Concept','Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt')"):
             age=now()-r['updated']
-            if age>={'Concept':86400,'Geannuleerd':0,'Voltooid':86400*int(get(d,'days','7')),'Mislukt':2592000}[r['state']]:
+            if age>={'Concept':86400,'Geannuleerd':0,'Voltooid':86400*int(get(d,'days','7')),'Verstuurd':2592000,'Niet geprint':2592000,'Mislukt':2592000}[r['state']]:
                 file(r).unlink(missing_ok=True)
                 if r['state']=='Concept' or age>31536000: d.execute("DELETE FROM jobs WHERE id=?",(r['id'],))
         d.execute("DELETE FROM events WHERE ts<?",(now()-2592000,))
@@ -135,12 +182,12 @@ def worker():
             p=c.getPrinterAttributes(printer)
             status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info=p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
             jobs=c.getJobs(which_jobs='all',requested_attributes=['job-name','job-state','job-state-message','job-printer-uri','time-at-creation'])
-            cycle(c,p,jobs,power)
+            cycle(c,p,jobs,power,inspect(p,jobs,power))
         except Exception as e:
             status.update(cups=False,error=str(e),device='Onbekend',ready=False)
-        key=(status.get('cups'),status.get('usb'),status.get('device'),status.get('error'),status.get('avahi'))
+        key=(status.get('cups'),status.get('usb'),status.get('device'),status.get('error'),status.get('avahi'),(status.get('ink') or {}).get('error'))
         if previous!=key:
-            with db() as d: event(d,('USB verbonden' if key[1] else 'USB afwezig')+' · '+str(key[2])+' '+str(key[3] or '')+' · Avahi '+('actief' if key[4] else 'inactief'))
+            with db() as d: event(d,('USB verbonden' if key[1] else 'USB afwezig')+' · '+str(key[2])+' '+str(key[3] or '')+' · Avahi '+('actief' if key[4] else 'inactief')+(' · '+key[5] if key[5] else ''))
             previous=key
         time.sleep(5)
 
@@ -262,7 +309,7 @@ def helper(action):
 @app.post('/action')
 def act(req:Request,data:dict):
     a=data.get('a')
-    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
     if a in ('logs','check','fix','enable','avahi'):
         result=helper(a)
         if a!='logs':
@@ -298,6 +345,7 @@ def act(req:Request,data:dict):
         elif a=='hold' and s=='Wacht': change(d,r,'Gepauzeerd')
         elif a=='resume' and s=='Gepauzeerd': change(d,r,'Wacht')
         elif a=='cancel' and s in (*pending,'Concept'): change(d,r,'Geannuleerd')
+        elif a=='failed' and s in ('Voltooid','Verstuurd'): change(d,r,'Niet geprint','Handmatig gemeld',r['cid'])
         elif a=='release' and s=='Controle': change(d,r,'Mislukt','Controle afgesloten door beheerder',r['cid'])
         elif a=='stop' and s=='Bij CUPS':
             try: connection().cancelJob(r['cid'])
