@@ -116,6 +116,22 @@ class TestQueue(unittest.TestCase):
         self.act('guest')
         self.client.post('/logout',json={})
         self.assertEqual(self.act('sleep-on').status_code,403)
+    def test_stuck(self):
+        busy={'printer-state':4}
+        app.status['since']=0
+        self.assertFalse(app.stuck(busy,{1:{'job-state':7}}))
+        app.status['since']-=90
+        self.assertTrue(app.stuck(busy,{1:{'job-state':7}}))
+        self.assertFalse(app.stuck(busy,{1:{'job-state':5}}))
+    def test_explain(self):
+        old=app.helper
+        app.helper=lambda a:'Unknown directive JobPrivateValues on line 141 of /etc/cups/cupsd.conf.'
+        try: self.assertIn('regel 141',self.act('check').json())
+        finally: app.helper=old
+        e=self.client.get('/state').json()['events'][0]['msg']
+        self.assertIn('wordt genegeerd',e)
+        self.assertNotIn('Unknown',e)
+        self.assertIn('in orde',app.explain('"/etc/cups/cupsd.conf" is OK.'))
     def test_inspect(self):
         calls=[]
         old=app.probe

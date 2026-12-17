@@ -49,9 +49,10 @@ pending=('Wacht','Gepauzeerd')
 live=('Overdracht','Bij CUPS','Controle')
 done=('Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt')
 def change(d,r,state,detail='',cid=None):
+    if detail==state: detail=''
     if (r['state'],r['detail'],r['cid'])==(state,detail,cid): return
     d.execute("UPDATE jobs SET state=?,detail=?,cid=?,updated=? WHERE id=?",(state,detail,cid,now(),r['id']))
-    event(d,f"#{r['id']} · {state} {detail}")
+    event(d,f"#{r['id']} · {state}"+(f' · {detail}' if detail else ''))
 def add(d,name,path,opt,pages,state='Concept'):
     token=secrets.token_hex(16)
     i=d.execute("INSERT INTO jobs(name,token,state,created,updated,options,pos,detail,pages) VALUES(?,?,?,?,?,?,(select coalesce(max(pos),0)+1 from jobs),'',?)",(name,token,state,now(),now(),json.dumps(opt),pages)).lastrowid
@@ -106,6 +107,16 @@ def inspect(p,jobs,connected):
     look=probe()
     if look: status['ink']=look
     return look
+def stuck(p,jobs):
+    # A printer in error can keep the USB backend waiting after its job has ended.
+    if p.get('printer-state')!=4 or any(j.get('job-state')==5 for j in jobs.values()): status['since']=0
+    elif not status.get('since'): status['since']=now()
+    return bool(status['since']) and now()-status['since']>=60
+def explain(result):
+    unknown=re.search(r'Unknown directive (\S+) on line (\d+)',result)
+    if unknown: return f'CUPS-configuratie: regel {unknown[2]} ({unknown[1]}) is ongeldig en wordt genegeerd. Printen blijft werken.'
+    if 'cupsd.conf" is OK' in result: return 'CUPS-configuratie is in orde.'
+    return 'CUPS-configuratie bevat een fout. Bekijk de technische details.'
 checking='Verstuurd. Printer wordt gecontroleerd.'
 def confirm(d,r,cid,look):
     # CUPS reports completed once the data is sent, even if nothing was printed.
@@ -176,15 +187,16 @@ def worker():
             status.update(usb=power,space=shutil.disk_usage(root).free//1048576,checked=now())
             if n%10==1:
                 status['avahi']=subprocess.run(['systemctl','is-active','--quiet','avahi-daemon'],timeout=3,stderr=subprocess.DEVNULL).returncode==0
-                try: status['config']='Losse JobPrivateValues gevonden' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
+                try: status['config']='Ongeldige regel in de CUPS-configuratie' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
                 except OSError: status['config']='Configuratie niet leesbaar'
             c=connection()
             p=c.getPrinterAttributes(printer)
-            status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info=p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
+            status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
             jobs=c.getJobs(which_jobs='all',requested_attributes=['job-name','job-state','job-state-message','job-printer-uri','time-at-creation'])
+            status['stuck']=stuck(p,jobs)
             cycle(c,p,jobs,power,inspect(p,jobs,power))
         except Exception as e:
-            status.update(cups=False,error=str(e),device='Onbekend',ready=False)
+            status.update(cups=False,error=str(e),device='Onbekend',ready=False,stuck=False,since=0)
         key=(status.get('cups'),status.get('usb'),status.get('device'),status.get('error'),status.get('avahi'),(status.get('ink') or {}).get('error'))
         if previous!=key:
             with db() as d: event(d,('USB verbonden' if key[1] else 'USB afwezig')+' · '+str(key[2])+' '+str(key[3] or '')+' · Avahi '+('actief' if key[4] else 'inactief')+(' · '+key[5] if key[5] else ''))
@@ -310,11 +322,14 @@ def helper(action):
 def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
-    if a in ('logs','check','fix','enable','avahi','sleep-on','sleep-off'):
+    if a in ('logs','check','fix','enable','avahi','cups','sleep-on','sleep-off'):
         result=helper(a)
         if a.startswith('sleep'): status['usb']=usb()
         if a!='logs':
-            with db() as d: event(d,'Beheer · '+a+' · '+result[:250])
+            names={'fix':'Configuratie herstellen','enable':'Wachtrij hervatten','avahi':'Avahi herstarten','cups':'CUPS herstarten'}
+            short=explain(result) if a=='check' else ' · '.join(filter(None,(names.get(a),result.strip()[:250])))
+            with db() as d: event(d,short)
+            if a=='check': return short+'\n\nTechnische details\n'+result
         return result
     with db() as d:
         if a=='batch':

@@ -39,6 +39,7 @@ if __name__=='__main__':
     if a=='fix': fix()
     if a=='enable': run('/usr/sbin/cupsenable','EPSON_XP-322_323_325_Series')
     if a=='avahi': run('/usr/bin/systemctl','restart','avahi-daemon.service')
+    if a=='cups': run('/usr/bin/systemctl','restart','--no-block','cups.service')
     if a=='sleep-on': usb_sleep('auto')
     if a=='sleep-off': usb_sleep('on')
     if a=='logs':
