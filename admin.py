@@ -26,12 +26,21 @@ def fix():
                 os.replace(backup,conf)
                 return print('Teruggedraaid')
             print('Opgeslagen. Actief na volgende CUPS-herstart. Back-up',backup)
+def usb_sleep(mode,rule=Path('/etc/udev/rules.d/99-cupslink-usb.rules'),devices=Path('/sys/bus/usb/devices')):
+    # The rule keeps the choice after a reboot or reconnect.
+    rule.write_text('ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="04b8", ATTR{idProduct}=="08bf", ATTR{power/control}="'+mode+'"\n')
+    for path in devices.glob('*/idVendor'):
+        dev=path.parent
+        if path.read_text().strip()=='04b8' and (dev/'idProduct').read_text().strip()=='08bf': (dev/'power/control').write_text(mode)
+    print('USB-slaap '+('toegestaan' if mode=='auto' else 'uitgeschakeld'))
 if __name__=='__main__':
     a=sys.stdin.readline(32).strip()
     if a=='check': run('/usr/sbin/cupsd','-t')
     if a=='fix': fix()
     if a=='enable': run('/usr/sbin/cupsenable','EPSON_XP-322_323_325_Series')
     if a=='avahi': run('/usr/bin/systemctl','restart','avahi-daemon.service')
+    if a=='sleep-on': usb_sleep('auto')
+    if a=='sleep-off': usb_sleep('on')
     if a=='logs':
         for name in ('error_log','access_log'):
             print(name)

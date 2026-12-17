@@ -96,6 +96,26 @@ class TestQueue(unittest.TestCase):
         self.assertEqual(self.rows()[0]['state'],'Verstuurd')
         self.assertEqual(self.act('failed',i).status_code,200)
         self.assertEqual(self.rows()[0]['state'],'Niet geprint')
+    def test_usb_sleep(self):
+        import admin,pathlib
+        with tempfile.TemporaryDirectory() as t:
+            t=pathlib.Path(t)
+            for name,product in (('1-3','08bf'),('1-4','9999')):
+                (t/name/'power').mkdir(parents=True)
+                (t/name/'idVendor').write_text('04b8\n')
+                (t/name/'idProduct').write_text(product+'\n')
+                (t/name/'power/control').write_text('on')
+            admin.usb_sleep('auto',t/'rule',t)
+            self.assertEqual((t/'1-3/power/control').read_text(),'auto')
+            self.assertEqual((t/'1-4/power/control').read_text(),'on')
+            self.assertIn('ATTR{power/control}="auto"',(t/'rule').read_text())
+        old=app.helper
+        app.helper=lambda a:a
+        try: self.assertEqual(self.act('sleep-on').json(),'sleep-on')
+        finally: app.helper=old
+        self.act('guest')
+        self.client.post('/logout',json={})
+        self.assertEqual(self.act('sleep-on').status_code,403)
     def test_inspect(self):
         calls=[]
         old=app.probe

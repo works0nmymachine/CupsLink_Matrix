@@ -310,8 +310,9 @@ def helper(action):
 def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
-    if a in ('logs','check','fix','enable','avahi'):
+    if a in ('logs','check','fix','enable','avahi','sleep-on','sleep-off'):
         result=helper(a)
+        if a.startswith('sleep'): status['usb']=usb()
         if a!='logs':
             with db() as d: event(d,'Beheer · '+a+' · '+result[:250])
         return result

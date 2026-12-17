@@ -5,4 +5,6 @@ const sandbox={document:{body:{classList:{toggle(){}}},getElementById:k=>els[k],
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
 `S={admin:true,jobs:['Wacht','Bij CUPS','Controle','Gepauzeerd','Voltooid','Niet geprint','Verstuurd','Concept'].map((state,id)=>({state,id,name:'<img onerror=alert()>',available:true})),status:{config:'test'},remote:[],events:[]}
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
-for(let i=0;i<6;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,check(i,h,ink){assert.equal(h.includes('Vervang cartridge'),!!ink);assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
+S.status.usb='on';S.events=[{ts:1,msg:'test-event'}]
+checkText(eventText())
+for(let i=0;i<6;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){assert.equal(h.includes('Vervang cartridge'),!!ink);assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})

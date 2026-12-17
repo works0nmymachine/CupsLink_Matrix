@@ -1,4 +1,4 @@
-# CUPSLink 0.1.1
+# CUPSLink 0.1.2
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
 
@@ -31,7 +31,7 @@ PDF, JPEG, PNG, WebP en eenvoudige tekst tot 50 MiB per bestand, tekst tot 500.0
 
 Documenten en database staan in /var/lib/cupslink. Bewaar afgedrukte documenten 0, 1, 7 of 30 dagen. Mislukte documenten blijven 30 dagen, historie een jaar en gebeurtenissen 30 dagen. Opruiming loopt elke vijf minuten. Maak een beveiligde back-up als de dienst is gestopt. CUPS heeft eigen bewaartermijnen.
 
-Diagnose toont verbindingswisselingen, CUPS-verzoeken en fouten. De lokale systeemhelper accepteert uitsluitend vaste opdrachten via een Unix-socket. Configuratieherstel verwijdert uitsluitend de losse slotregel JobPrivateValues none na controle en maakt een back-up in /etc/cups. De wijziging wordt bij de volgende CUPS-herstart geladen. Herstart Avahi alleen indien nodig omdat andere netwerkdiensten die ook gebruiken.
+Diagnose toont verbindingswisselingen, CUPS-verzoeken en fouten. De lokale systeemhelper accepteert uitsluitend vaste opdrachten via een Unix-socket. Configuratieherstel verwijdert uitsluitend de losse slotregel JobPrivateValues none na controle en maakt een back-up in /etc/cups. De wijziging wordt bij de volgende CUPS-herstart geladen. De knop voor USB-slaap past power/control van de Epson aan en bewaart de keuze in /etc/udev/rules.d/99-cupslink-usb.rules. Zet USB-slaap uit als de printer verbindingen verliest. Dit is niet de slaapstand van de printer zelf. Herstart Avahi alleen indien nodig omdat andere netwerkdiensten die ook gebruiken.
 
 ```bash
 systemctl status cupslink cupslink-admin.socket
