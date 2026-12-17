@@ -132,6 +132,9 @@ class TestQueue(unittest.TestCase):
         self.assertIn('wordt genegeerd',e)
         self.assertNotIn('Unknown',e)
         self.assertIn('in orde',app.explain('"/etc/cups/cupsd.conf" is OK.'))
+    def test_probe_reason(self):
+        self.assertIsNone(app.probe()) if not list(app.Path('/sys/class/usbmisc').glob('lp*')) else None
+        self.assertIn('why',app.status)
     def test_inspect(self):
         calls=[]
         old=app.probe

@@ -85,13 +85,18 @@ def parse(text):
     return dict(state=state[1].strip(),error=msg,ink=ink,checked=now())
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
+    status['why']='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.'
     for node in Path('/sys/class/usbmisc').glob('lp*'):
         try:
             if ((node/'device').resolve().parent/'idVendor').read_text().strip()!='04b8': continue
-            p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r','/dev/usb/'+node.name],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'LC_ALL':'C'},timeout=15)
-        except (OSError,subprocess.TimeoutExpired): continue
+            p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r','/dev/usb/'+node.name],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'LC_ALL':'C'},timeout=15)
+        except (OSError,subprocess.TimeoutExpired) as e:
+            status['why']='Uitlezen mislukt: '+type(e).__name__
+            continue
         found=parse(p.stdout.decode(errors='replace'))
         if found: return found
+        lines=p.stderr.decode(errors='replace').strip().splitlines()
+        status['why']='Printer gaf geen status: '+(lines[-1][:200] if lines else 'geen uitvoer')
     return None
 def inspect(p,jobs,connected):
     """Return a fresh printer status when one is needed and CUPS is idle."""
@@ -101,7 +106,8 @@ def inspect(p,jobs,connected):
         return None
     if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
     with db() as d: wanted=d.execute("SELECT 1 FROM jobs WHERE state='Wacht' OR (state='Bij CUPS' AND detail=?)",(checking,)).fetchone()
-    pause=0 if wanted else 60 if (status.get('ink') or {}).get('error') else 600
+    ink=status.get('ink')
+    pause=0 if wanted else 600 if ink and not ink['error'] else 60
     if now()-status.get('asked',0)<pause: return None
     status['asked']=now()
     look=probe()
