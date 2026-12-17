@@ -1,4 +1,4 @@
-# CUPSLink 0.1.3
+# CUPSLink 0.1.4
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
 
@@ -27,7 +27,7 @@ CUPSLink vraagt de printerstatus en inktniveaus op met escputil, alleen als CUPS
 
 ## Bestanden en beheer
 
-PDF, JPEG, PNG, WebP en eenvoudige tekst tot 50 MiB per bestand, tekst tot 500.000 bytes. Het voorbeeld toont het document voor printerinstellingen. De driver bepaalt welke opties werken. DOCX, XLSX, PPTX en OpenDocument zijn experimenteel en gebruiken LibreOffice in bubblewrap. Bij beperkingen op gebruikersnaamruimten of conversiefouten kun je zelf een PDF exporteren. Schakel systeembeveiliging niet uit. Gebruik alleen vertrouwde bestanden.
+PDF, JPEG, PNG, WebP en eenvoudige tekst tot 50 MiB per bestand, tekst tot 500.000 bytes. Het voorbeeld toont het document voor printerinstellingen. Formaat, papiersoort met kwaliteit en kleur gebruiken de namen uit de Epson ESC/P-R-driver. Randloos werkt niet op gewoon papier of enveloppen. Is alleen een kleur leeg, dan biedt een wachtende opdracht Toch in zwart-wit. Dat gebruikt de tijdelijke zwarte modus van Epson op gewoon papier met rand. De printer moet dit zelf toestaan. Beheerders bewaren een standaard met de knop Als standaard. DOCX, XLSX, PPTX en OpenDocument zijn experimenteel en gebruiken LibreOffice in bubblewrap. Bij beperkingen op gebruikersnaamruimten of conversiefouten kun je zelf een PDF exporteren. Schakel systeembeveiliging niet uit. Gebruik alleen vertrouwde bestanden.
 
 Documenten en database staan in /var/lib/cupslink. Bewaar afgedrukte documenten 0, 1, 7 of 30 dagen. Mislukte documenten blijven 30 dagen, historie een jaar en gebeurtenissen 30 dagen. Opruiming loopt elke vijf minuten. Maak een beveiligde back-up als de dienst is gestopt. CUPS heeft eigen bewaartermijnen.
 

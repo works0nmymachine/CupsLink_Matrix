@@ -135,6 +135,39 @@ class TestQueue(unittest.TestCase):
     def test_probe_reason(self):
         self.assertIsNone(app.probe()) if not list(app.Path('/sys/class/usbmisc').glob('lp*')) else None
         self.assertIn('why',app.status)
+    def test_options(self):
+        i=self.upload()
+        photo={'PageSize':'T4X6FULL','MediaType':'PMPHOTO_HIGH','Ink':'COLOR'}
+        self.assertEqual(self.act('send',i,{**photo,'MediaType':'PLAIN_HIGH'}).status_code,400)
+        self.assertEqual(self.act('send',i,{'ColorModel':'Gray'}).status_code,400)
+        self.assertEqual(self.client.get('/state').json()['defaults'],app.defaults)
+        self.assertEqual(self.act('defaults',0,{'copies':'9'}).status_code,400)
+        self.assertEqual(self.act('defaults',0,photo).status_code,200)
+        self.assertEqual(self.client.get('/state').json()['defaults'],photo)
+        self.assertEqual(self.act('send',i,photo).status_code,200)
+        seen=[]
+        self.c.printFile=lambda q,p,t,o: seen.append(o) or 133
+        app.cycle(self.c,self.p,{},True)
+        self.assertEqual(seen,[photo])
+    def test_black_only(self):
+        sent=[]
+        self.c.printFile=lambda q,p,t,o: sent.append(o) or 133
+        app.status['ink']=app.parse(epson)
+        first=self.upload()
+        second=self.upload()
+        self.act('send',first,{'PageSize':'A4'})
+        self.act('send',second,{'PageSize':'TA4','MediaType':'PMPHOTO_HIGH','Ink':'COLOR'})
+        self.assertEqual(self.act('black',second).status_code,200)
+        app.cycle(self.c,self.p,{},True)
+        self.assertEqual(sent,[{'PageSize':'A4','MediaType':'PLAIN_NORMAL','Ink':'MONO'}])
+        self.finish({133:{'job-state':9}},app.parse(epson))
+        self.assertEqual([r['state'] for r in self.rows()],['Wacht','Verstuurd'])
+        app.cycle(self.c,self.p,{},True)
+        self.assertEqual(len(sent),1)
+        app.status['ink']=app.parse(epson.replace('Photo Black                      52','Photo Black                       0'))
+        self.act('black',first)
+        app.cycle(self.c,self.p,{},True)
+        self.assertEqual(len(sent),1)
     def test_inspect(self):
         calls=[]
         old=app.probe

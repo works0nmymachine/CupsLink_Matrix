@@ -82,7 +82,9 @@ def parse(text):
         msg=errors.get(error[1].strip(),error[1].strip()) if error else 'Onbekende printerfout'
         empty=[k for k,v in ink.items() if v==0]
         if error and error[1]=='Ink out' and empty: msg='Vervang cartridge: '+', '.join(empty)
-    return dict(state=state[1].strip(),error=msg,ink=ink,checked=now())
+    # Epson can print in black for a limited time when only a colour is empty.
+    black=bool(error and error[1]=='Ink out' and ink.get('Zwart',0)>0)
+    return dict(state=state[1].strip(),error=msg,black=black,ink=ink,checked=now())
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
     status['why']='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.'
@@ -129,7 +131,8 @@ def confirm(d,r,cid,look):
     if r['detail']!=checking: return change(d,r,'Bij CUPS',checking,cid)
     age=now()-r['updated']
     if age<10: return
-    if look and look['error']: change(d,r,'Niet geprint',look['error']+'. Kan na herstel alsnog uit de printer komen.',cid)
+    if 'black-only' in json.loads(r['options']): change(d,r,'Verstuurd','In zwart-wit verstuurd met een lege kleur. Controleer de uitvoer.',cid)
+    elif look and look['error']: change(d,r,'Niet geprint',look['error']+'. Kan na herstel alsnog uit de printer komen.',cid)
     elif look and look['state'] in ('Idle','Sleeping'): change(d,r,'Voltooid','',cid)
     elif age>(900 if look else 120): change(d,r,'Verstuurd','Printer gaf geen eindstatus. Controleer de uitvoer.',cid)
 states={3:'Wacht',4:'Vastgehouden',5:'Verwerken',6:'Gestopt',7:'Geannuleerd',8:'Mislukt',9:'Voltooid'}
@@ -158,13 +161,16 @@ def cycle(c,p,jobs,connected,look=None):
             change(d,r,states[state] if state in (7,8,9) else 'Bij CUPS',msg,cid)
             return
         if shutil.disk_usage(root).free<128*1024**2: return
-        if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1' or (status.get('ink') or {}).get('error'): return
-        r=d.execute("SELECT * FROM jobs WHERE state='Wacht' ORDER BY pos LIMIT 1").fetchone()
+        if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1': return
+        ink=status.get('ink') or {}
+        if ink.get('error') and not ink.get('black'): return
+        # During a colour error only jobs the user explicitly switched to black may pass.
+        r=next((r for r in d.execute("SELECT * FROM jobs WHERE state='Wacht' ORDER BY pos") if not ink.get('error') or 'black-only' in json.loads(r['options'])),None)
         if not r: return
         change(d,r,'Overdracht')
     # Commit the unique ticket before crossing the process boundary.
     try:
-        cid=c.printFile(printer,str(file(r)),'CL-'+r['token'],json.loads(r['options']))
+        cid=c.printFile(printer,str(file(r)),'CL-'+r['token'],{k:v for k,v in json.loads(r['options']).items() if k!='black-only'})
     except Exception as e:
         with db() as d: change(d,r,'Controle',str(e))
     else:
@@ -252,7 +258,7 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+        return dict(admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
@@ -303,15 +309,21 @@ def upload(req:Request,body:bytes=Body(...)):
         except Exception: raise HTTPException(400,'Conversie mislukt. Probeer een onbeveiligde PDF.')
         with db() as d: return add(d,name,path,{},pages)
 
+# Option names and values come from the Epson ESC/P-R driver (PPD).
+sizes=['A4','TA4','A5','A6','B5','Letter','TLetter','Legal','4X6FULL','T4X6FULL','2L','T2L','L','TL','INDEX5','8x10','T8x10','4X7','T4X7','ENV10','ENVC6']
+borderless=[s for s in sizes if s[0]=='T']
+papers=['PLAIN_NORMAL','PLAIN_HIGH','PMMATT_NORMAL','PMMATT_HIGH','PLATINA_NORMAL','PLATINA_HIGH','PMPHOTO_DRAFT','PMPHOTO_NORMAL','PMPHOTO_HIGH','PSGLOS_DRAFT','PSGLOS_NORMAL','PSGLOS_HIGH','ENV_NORMAL','ENV_HIGH']
+defaults={'PageSize':'A4','MediaType':'PLAIN_NORMAL','Ink':'COLOR','fit-to-page':'true'}
 def validate(opts,pages):
     if not isinstance(opts,dict): raise HTTPException(400,"Ongeldige opties")
-    choices={'media':['A4','A5','Letter','4x6'],'ColorModel':['Gray','RGB'],'orientation-requested':['3','4'],'number-up':['1','2','4','6','9','16'],'copies':list(map(str,range(1,51))),'print-quality':['3','4','5'],'fit-to-page':['true'],'sides':['one-sided','two-sided-long-edge','two-sided-short-edge']}
+    choices={'PageSize':sizes,'MediaType':papers,'Ink':['COLOR','MONO'],'orientation-requested':['3','4'],'number-up':['1','2','4','6','9','16'],'copies':list(map(str,range(1,51))),'fit-to-page':['true'],'sides':['one-sided','two-sided-long-edge','two-sided-short-edge']}
     for k,v in opts.items():
         if k=='page-ranges' and isinstance(v,str) and re.fullmatch(r'\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*',str(v)) and len(v)<120:
             for a in v.split(','):
                 ns=list(map(int,a.split('-')))
                 if not 1<=ns[0]<=ns[-1]<=pages: raise HTTPException(400,'Paginanummer buiten bereik')
         elif v not in choices.get(k,[]): raise HTTPException(400,'Controleer '+k)
+    if opts.get('PageSize') in borderless and str(opts.get('MediaType','PLAIN')).startswith(('PLAIN','ENV')): raise HTTPException(400,'Randloos kan alleen op fotopapier of mat papier')
     return opts
 
 def helper(action):
@@ -327,7 +339,7 @@ def helper(action):
 @app.post('/action')
 def act(req:Request,data:dict):
     a=data.get('a')
-    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
     if a in ('logs','check','fix','enable','avahi','cups','sleep-on','sleep-off'):
         result=helper(a)
         if a.startswith('sleep'): status['usb']=usb()
@@ -353,17 +365,30 @@ def act(req:Request,data:dict):
             put(d,a,'0' if get(d,a)=='1' else '1')
             event(d,('Gasttoegang' if a=='guest' else 'Wachtrij pauzeren')+' · '+('aan' if get(d,a)=='1' else 'uit'))
             return True
+        if a=='defaults':
+            opts=validate(data.get('opts'),1)
+            if not set(opts)<={'PageSize','MediaType','Ink','fit-to-page'}: raise HTTPException(400,'Ongeldige standaardinstelling')
+            put(d,'defaults',json.dumps(opts))
+            event(d,'Standaard printinstellingen gewijzigd')
+            return True
         if a=='days' and str(data.get('v')) in ['0','1','7','30']:
             put(d,'days',str(data['v']))
             return True
         r=d.execute('SELECT * FROM jobs WHERE id=?',(data.get('id'),)).fetchone()
         if not r: raise HTTPException(404,'Opdracht ontbreekt')
         s=r['state']
-        if a=='copy' and s in done and file(r).exists(): return add(d,r['name'],file(r),json.loads(r['options']),r['pages'])
+        if a=='copy' and s in done and file(r).exists(): return add(d,r['name'],file(r),{k:v for k,v in json.loads(r['options']).items() if k!='black-only'},r['pages'])
         if a in ('edit','send') and s in (*pending,'Concept'):
             opts=validate(data['opts'],r['pages'])
             d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),r['id']))
             if s=='Concept' and a=='send': change(d,r,'Wacht')
+        elif a=='black' and s in pending:
+            opts=json.loads(r['options'])
+            size=opts.get('PageSize','A4')
+            paper=opts.get('MediaType','')
+            opts.update({'Ink':'MONO','PageSize':size[1:] if size in borderless else size,'MediaType':paper if paper.startswith(('PLAIN','ENV')) else 'PLAIN_NORMAL','black-only':'1'})
+            d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),r['id']))
+            change(d,r,'Wacht','Zwart-wit zonder kleurinkt')
         elif a=='hold' and s=='Wacht': change(d,r,'Gepauzeerd')
         elif a=='resume' and s=='Gepauzeerd': change(d,r,'Wacht')
         elif a=='cancel' and s in (*pending,'Concept'): change(d,r,'Geannuleerd')
