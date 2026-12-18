@@ -10,7 +10,7 @@ import threading
 import time
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
-from ipp_bridge import Bridge, PORT
+from ipp_bridge import Bridge, PORT, recent
 import app
 
 log=logging.getLogger('uvicorn.error')
@@ -99,7 +99,10 @@ def advertiser(address,interface):
 async def adopt(client,context,config,state):
     """Peek the first byte without consuming the TLS ClientHello."""
     loop=asyncio.get_running_loop()
+    secure=False
+    peer=None
     try:
+        peer=client.getpeername()[0]
         ready=loop.create_future()
         def wake():
             if not ready.done(): ready.set_result(None)
@@ -112,7 +115,10 @@ async def adopt(client,context,config,state):
         await loop.connect_accepted_socket(lambda:H11Protocol(config,state,{}),client,
                  ssl=context if secure else None,ssl_handshake_timeout=10 if secure else None)
         client=None
-    except (OSError,asyncio.TimeoutError,ConnectionError): pass
+    except (OSError,asyncio.TimeoutError,ConnectionError):
+        if secure and peer and peer!=os.getenv('ADDRESS'):
+            recent.appendleft(dict(ts=int(time.time()),ip=peer,protocol='TLS',path='',
+                                   operation='Verbinding',result='TLS-opbouw afgebroken (web of IPPS)'))
     finally:
         if client is not None: client.close()
 

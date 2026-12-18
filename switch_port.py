@@ -111,6 +111,16 @@ def probe(address,queue):
         c.close()
         if r.status!=200 or len(data)<9 or data[2]!=0 or data[4:8]!=message[4:8] or uri not in data:
             raise RuntimeError(f'{scheme} controle mislukt · HTTP {r.status} · IPP {data[:8].hex()}')
+        from ipp_bridge import fields
+        values={}
+        for _,_,group,tag,key,val in fields(data):
+            if group==4 and tag in (0x45,0x44): values.setdefault(key,[]).append(val)
+        secure=('ipps://'+address+':8631'+target).encode()
+        expected=[secure] if scheme=='ipps' else [secure,uri]
+        if (values.get(b'printer-uri-supported')!=expected
+                or values.get(b'uri-security-supported')!=[b'tls',b'none'][:len(expected)]
+                or values.get(b'uri-authentication-supported')!=[b'none']*len(expected)):
+            raise RuntimeError('IPPS-adres of beveiligingskenmerken ontbreken in printerantwoord')
 
 if __name__=='__main__':
     mode,address=sys.argv[1:3]

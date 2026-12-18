@@ -36,6 +36,7 @@ guide(h,path){
  assert(!fedora.includes('/classes/Thuis'))
  assert(fedora.includes("ipp://192.168.10.1:8631/printers/Epson")&&fedora.includes('Queue Name'))
  assert(h.includes('Android · standaard afdrukservice'))
+ assert(h.includes('ipps://192.168.10.1:8631/printers/Epson')&&h.includes('Not encrypted'))
  assert(!h.includes('Verbindingsnaam aanpassen'))
 },
 cards(h){assert(h.includes('Naam wijzigen'));assert(!h.includes('Netwerknaam ·'));assert(h.includes('Apparaat verbinden'));assert(h.includes('Server → printer'))

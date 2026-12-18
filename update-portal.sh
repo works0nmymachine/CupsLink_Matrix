@@ -109,7 +109,13 @@ with app.db() as d: sys.exit(0 if app.get(d,"announce",os.environ["PRINT_ANNOUNC
 '); then
     found=no
     for attempt in 1 2 3; do
-        if timeout 8 ippfind -T 3 _ipp._tcp --local --print | grep -F ":8631/printers/$queue"; then found=yes; break; fi
+        entries=$(timeout 8 ippfind -T 3 _ipp._tcp _ipps._tcp --local --print || true)
+        matches=$(grep -F ":8631/printers/$queue" <<<"$entries" || true)
+        if grep -q '^ipp://' <<<"$matches" && grep -q '^ipps://' <<<"$matches"; then
+            echo "$matches"
+            found=yes
+            break
+        fi
         sleep 2
     done
     [[ $found == yes ]] || { echo "Lokale DNS-SD-controle mislukt. Controleer Avahi."; journalctl -u cupslink -n 10 --no-pager; exit 1; }
@@ -128,5 +134,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.8 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.9 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

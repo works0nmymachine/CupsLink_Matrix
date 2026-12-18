@@ -1,4 +1,4 @@
-# CUPSLink 0.2.8
+# CUPSLink 0.2.9
 
 ## Eén netwerkpoort voor Matrix
 
@@ -81,7 +81,9 @@ Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij e
 
 Open Afdrukken in de telefooninstellingen en activeer de standaard afdrukservice. Laat alternatieve Epson-printservices tijdelijk uit tijdens de test. Bij handmatig toevoegen gebruik je bij voorkeur het volledige adres uit **Apparaat verbinden → Android**. Als je telefoon alleen host en poort vraagt, probeer dan `192.168.2.24:8631`. De server ondersteunt ook `/ipp/print` zodra de USB-Epson de enige gedeelde printer is. Dit is een extra pad naar dezelfde wachtrij en heeft geen eigen aankondiging. Een veld dat alleen een IP-adres accepteert kan een andere poort proberen.
 
-Open als beheerder **Netwerkdetectie → Opnieuw controleren** om de laatste acht IPP-verzoeken van andere apparaten binnen tien minuten te bekijken. Deze diagnose bewaart in het werkgeheugen maximaal 32 meldingen met tijdstip, IP-adres, protocol, printerpad en resultaat. Een lege lijst betekent dat er geen geregistreerd verzoek is, ook mogelijk bij een afgebroken TLS-verbinding. Controleer wifi, de ingeschakelde afdrukservice en het adres. De diagnose registreert geen mDNS-verkeer of documentinhoud.
+Bij **Blocked · Not encrypted** laat je de beveiliging aan. Gebruik indien mogelijk `ipps://192.168.2.24:8631/printers/EPSON_XP-322_323_325_Series`. Bij een gewone IPP-opvraag biedt CUPSLink eerst IPPS aan. Een IPPS-opvraag geeft alleen het beveiligde adres terug. De telefoon bepaalt welke verbinding hij kiest. Sommige toestellen weigeren een zelfondertekend certificaat. Controleer de SHA-256-vingerafdruk op Matrix met `sudo openssl x509 -in /etc/cupslink/server.crt -noout -fingerprint -sha256`. Controleer de wachtrij voordat je opnieuw afdrukt.
+
+Open als beheerder **Netwerkdetectie → Opnieuw controleren** om de laatste acht IPP-verzoeken van andere apparaten binnen tien minuten te bekijken. Deze diagnose bewaart in het werkgeheugen maximaal 32 meldingen met tijdstip, IP-adres, protocol, printerpad, bewerking en resultaat. Een afgebroken TLS-verbinding kan van de browser of de afdrukservice komen. Printergegevens ophalen is nog geen afdruk. Een lege lijst betekent dat er geen geregistreerd verzoek is, ook mogelijk bij een afgebroken TLS-verbinding. Controleer wifi, de ingeschakelde afdrukservice en het adres. De diagnose registreert geen mDNS-verkeer of documentinhoud.
 
 ## Een laptop verbinden
 
@@ -113,7 +115,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.8 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.9 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

@@ -34,7 +34,8 @@ class Scheduler(http.server.BaseHTTPRequestHandler):
         self.server.calls.append((self.path,self.headers,data))
         reply=data[:2]+b'\0\0'+data[4:8]+b'\1'+field(71,b'attributes-charset',b'utf-8')
         if data[3]==11:
-            reply+=b'\4'+uri(b'printer-uri-supported','ipp://localhost:631/printers/Epson')
+            reply+=bytes([4])+field(68,b'uri-authentication-supported',b'none')+field(68,b'uri-security-supported',b'none')
+            reply+=uri(b'printer-uri-supported','ipp://localhost:631/printers/Epson')
         else:
             reply+=b'\2'+jobid(140)+uri(b'job-uri','ipp://localhost:631/jobs/140')
         reply+=b'\3'
@@ -104,6 +105,13 @@ class Unified(unittest.IsolatedAsyncioTestCase):
             code,reply=await asyncio.to_thread(self.request,message(),tls=tls)
             self.assertEqual(code,200)
             self.assertIn((b'ipps' if tls else b'ipp')+b'://127.0.0.1:8631/printers/Epson',reply)
+            attrs={}
+            for _,_,group,_,key,val in ipp.fields(reply):
+                if group==4: attrs.setdefault(key,[]).append(val)
+            target=b'://127.0.0.1:8631/printers/Epson'
+            self.assertEqual(attrs[b'printer-uri-supported'],[b'ipps'+target,b'ipp'+target][:1 if tls else 2])
+            self.assertEqual(attrs[b'uri-security-supported'],[b'tls'] if tls else [b'tls',b'none'])
+            self.assertEqual(attrs[b'uri-authentication-supported'],[b'none']*(1 if tls else 2))
             self.assertNotIn(b'localhost',reply)
             self.assertNotIn('Cookie',self.server.calls[-1][1])
 
@@ -118,10 +126,13 @@ class Unified(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.server.calls[-1][0],'/printers/Epson')
             self.assertIn(b'ipp://localhost:8631/printers/Epson',self.server.calls[-1][2])
             self.assertEqual(ipp.recent[0]['result'],'IPP OK')
+            self.assertEqual(ipp.recent[0]['operation'],'Printergegevens')
+            self.assertEqual(ipp.recent[0]['protocol'],'IPPS' if tls else 'IPP')
         payload=b'%PDF-1.6 original data'
         code,_=await asyncio.to_thread(self.request,message(2,None,target,payload),'/ipp/print')
         self.assertEqual(code,200)
         self.assertTrue(self.server.calls[-1][2].endswith(payload))
+        self.assertEqual(ipp.recent[0]['operation'],'Afdruk')
         self.assertNotIn('original data',str(ipp.recent))
         for printers in [{'Epson':{},'Laser':{'printer-is-shared':True}},
                          {'Epson':{'printer-is-shared':True},'Laser':{'printer-is-shared':True}}]:

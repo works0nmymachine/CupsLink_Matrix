@@ -65,6 +65,18 @@ def fields(data):
         pos=end
     raise ValueError('Incomplete IPP header')
 
+def public_capabilities(key,authority,tls,value):
+    # RFC 8011 sections 5.4.1-3. Match each URI to security and authentication
+    # at the same index. Never suggest a downgrade on an encrypted request.
+    schemes=('ipps',) if tls else ('ipps','ipp')
+    if key==b'printer-uri-supported':
+        path=urlsplit(value.decode()).path
+        if not QUEUE.fullmatch(path): raise ValueError('invalid destination URI')
+        return [(scheme+'://'+authority+path).encode() for scheme in schemes]
+    if key==b'uri-security-supported':
+        return [b'tls' if s=='ipps' else b'none' for s in schemes]
+    return [b'none']*len(schemes)
+
 def packet(data,authority=None,tls=False,standard_queue=None):
     """Public URLs never expose the internal socket. Leave all binary payloads intact."""
     out=bytearray(data[:8])
@@ -90,6 +102,14 @@ def packet(data,authority=None,tls=False,standard_queue=None):
             else:
                 if tag!=0x45 or not val or min(val)<33: raise ValueError('invalid URI')
                 attrs[key]=urlsplit(val.decode()).path
+        if authority and group==4 and (
+                (key==b'printer-uri-supported' and tag==0x45) or
+                (key in (b'uri-security-supported',b'uri-authentication-supported') and tag==0x44)):
+            if data[start+1:start+3]==bytes(2): continue
+            for index,v in enumerate(public_capabilities(key,authority,tls,val)):
+                k=key if index==0 else b''
+                out.extend(struct.pack('!BH',tag,len(k))+k+struct.pack('!H',len(v))+v)
+            continue
         if tag==0x45 and (authority or key in (b'printer-uri',b'job-uri')):
             uri=urlsplit(val.decode())
             if uri.scheme in ('ipp','ipps','http','https'):
@@ -223,6 +243,7 @@ class Bridge:
             return await Response(status_code=403)(scope,receive,send)
         if req.method!='POST' or req.headers.get('origin') or req.headers.get('content-encoding'):
             return await Response(status_code=403)(scope,receive,send)
+        operation=0
         try:
             if self.slots.locked(): return await Response(status_code=503)(scope,receive,send)
             async with self.slots:
@@ -235,6 +256,8 @@ class Bridge:
                         size+=len(chunk)
                         if size>MAX_FILE: return await Response(status_code=413)(scope,receive,send)
                         body.write(chunk)
+                    body.seek(2)
+                    operation=int.from_bytes(body.read(2),'big')
                     result=await asyncio.to_thread(self.dispatch,body,size,scope['path'],req.client.host,tls)
                     reply=Response(result,media_type='application/ipp')
         except asyncio.TimeoutError: reply=Response(status_code=408)
@@ -246,7 +269,9 @@ class Bridge:
             if reply.status_code==200:
                 code=int.from_bytes(reply.body[2:4],'big')
                 result_code='IPP OK' if code<256 else f'IPP 0x{code:04x}'
-            recent.appendleft(dict(ts=int(time.time()),ip=req.client.host,protocol='IPPS' if tls else 'IPP',
+            label={GET_PRINTER:'Printergegevens',PRINT:'Afdruk',CREATE:'Opdracht maken',SEND:'Document',
+                   GET_JOB:'Status',CANCEL:'Annuleren',VALIDATE:'Controle'}.get(operation,'IPP-verzoek')
+            recent.appendleft(dict(operation=label,ts=int(time.time()),ip=req.client.host,protocol='IPPS' if tls else 'IPP',
                                    path=scope['path'] if QUEUE.fullmatch(scope['path']) or scope['path'] in ('/',STANDARD) else '…',
                                    result=result_code))
         await reply(scope,receive,send)
