@@ -52,8 +52,14 @@ const btn=(label,fn,cls='')=>'<button class="'+cls+'" onclick="'+fn+'">'+label+'
 const date=t=>new Date(t*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
 const tag=(s,c='')=>'<span class="tag '+c+'">'+esc(s)+'</span>'
 const inkColors={'Zwart':'#3b4350','Blauw (cyaan)':'#00a5dc','Rood (magenta)':'#dc2a86','Geel':'#f3c800'}
+function inkControl(p){
+ let pending=p.inkPending||p.inkReading, cached=p.ink||p.last
+ let detail=p.inkReading?'Bezig met uitlezen…':p.inkPending?'Wacht op een vrije printer…':!p.usb?'Geen USB-verbinding':p.why||p.ink?.error||(!p.ink?'Nog geen uitlezing':'Geen melding')
+ if(cached?.checked)detail+=' · Laatste meting '+date(cached.checked)
+ return row('Epson · Inkt en printermelding',esc(detail),S.admin?(pending?tag('Aangevraagd','blue'):jobBtn('Inkt opnieuw uitlezen','ink-refresh',0)):'')
+}
 const inkLevels=p=>{
- let order=Object.keys(inkColors),list=Object.entries(p.ink?.ink||{}).sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))
+ let order=Object.keys(inkColors),list=Object.entries(p.ink?.ink||p.last?.ink||{}).sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))
  return list.length?'<div class="inks">'+list.map(([k,v])=>'<div class="ink '+(v<=0?'empty':v<=10?'low':'')+'"><div class="tank" style="--c:'+(inkColors[k]||'var(--blue)')+'">'+(v<=0?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>':'<i style="height:'+Math.min(100,+v)+'%"></i>')+'</div><b>'+(v<=0?'Leeg':v+'%')+'</b>'+esc(k)+(v>0&&v<=10?' · bijna leeg':'')+'</div>').join('')+'</div>':''
 }
 const card=(title,body,extra='')=>'<section class="card"><div class="bar"><h2 class="grow">'+title+'</h2>'+extra+'</div>'+body+'</section>'
@@ -95,30 +101,44 @@ function login(){
 }
 async function sign(e){e.preventDefault();try{await api('login',{password:$('pw').value});refresh()}catch(e){toast(e.message)}}
 async function refresh(){let n=++seq;try{let fresh=await api('state');if(n!==seq)return;S=fresh;render()}catch(e){if(S)toast('Server niet bereikbaar · gegevens mogelijk verouderd')}}
-function go(i){if(!S)return;page=i;search='';render();scrollTo(0,0)}
+function go(i){if(!S)return;if(i===1&&page!==1)printChoice='';if(![2,3].includes(page))queueFilter='';page=i;search='';render();scrollTo(0,0)}
 async function action(a,id,more={}){
  if(['testpage','cancel','release','stop','fix','enable','avahi','guest','failed','cups','black'].includes(a)&&!confirm(({testpage:'Testpagina printen? Hij gaat direct naar CUPS met de standaardinstellingen van deze printer. Met een lege cartridge print de Epson niets.',guest:'Gasttoegang wijzigen? Gasten op je netwerk kunnen alle documenten bekijken, printen en de lokale wachtrij wijzigen.',fix:'Losse slotregel verwijderen na back-up en controle?',failed:'Deze opdracht als niet geprint markeren?',release:'Heb je CUPS en de uitvoer gecontroleerd? Dit sluit de controle af zonder herdruk.',black:'Deze opdracht in zwart-wit op gewoon papier printen? Kies eerst op het scherm van de Epson om met zwart door te gaan (bijvoorbeeld Later herinneren, dan OK). Weigert de printer, dan loopt de opdracht vast. Epson staat dit maar tijdelijk toe.',cups:'CUPS herstarten? Een lopende afdruk kan afbreken of opnieuw beginnen.',avahi:'Avahi op de server herstarten?',enable:'De Epson-wachtrij in CUPS hervatten?'})[a]||'Opdracht annuleren?'))return
  try{let v=await api('action',{a,id,...more});await refresh()
  if(typeof v==='string'){modal.innerHTML='<h2>Serveruitvoer</h2><pre>'+esc(v)+'</pre>'+'<div class="tools">'+btn('Kopiëren',"copyText(modal.querySelector('pre').textContent)",'primary')+btn('Sluiten','modal.close()')+'</div>';modal.showModal()}
- if(a==='copy'){go(1);edit(v)}
+ if(a==='queue'){printChoice='';render()}if(a==='copy'){go(1);edit(v)}
  }catch(e){toast(e.message)}
 }
 async function copyText(t){let label='Gekopieerd';try{await navigator.clipboard.writeText(t)}catch{label='Kopiëren mislukt'}if(modal.open)modal.querySelector('.tools button').textContent=label;else toast(label)}
 const eventText=()=>S.events.map(x=>new Date(x.ts*1000).toLocaleString('nl-NL')+'\t'+x.msg).join('\n')
 const jobBtn=(t,a,i)=>btn(t,"action('"+a+"',"+i+")")
+let printChoice='',queueFilter=''
+function queueLabel(q){
+ const p=S.status.printers?.find(x=>x.name===q)
+ return p?.info&&p.info!==q?p.info+' · '+q:q||'Onbekend'
+}
+function picker(id,selected,filter=false){
+ const list=S.status.printers||[]
+ const names=new Set([S.printer,...list.map(x=>x.name),selected])
+ if(filter)for(const j of [...S.jobs,...(S.archive||[]),...S.remote])names.add(j.queue)
+ let change=filter?'queueFilter=this.value;render()':id==='destination'?'optionsChanged()':id==='defaultPrinter'?"printChoice='';action('queue',0,{v:this.value})":'printChoice=this.value;this.blur()'
+ return '<label style="margin:10px 0">'+(id==='defaultPrinter'?'Standaardprinter':'Printer')+'<select id="'+id+'" onchange="'+change+'">'+(filter?'<option value="">Alle printers</option>':'')+
+ [...names].filter(Boolean).map(q=>'<option value="'+esc(q)+'"'+(q===selected?' selected':'')+'>'+esc(queueLabel(q))+(q===S.printer?' (standaard)':'')+(!filter&&!list.some(p=>p.name===q)?' · niet beschikbaar':'')+'</option>').join('')+'</select></label>'
+}
+function visibleQueue(j){return !queueFilter||j.queue===queueFilter}
 function job(j){
  let i=j.id,s=j.state,w=['Wacht','Gepauzeerd'].includes(s),draft=s==='Concept',b=''
  if(w||draft)b=btn(draft?'Printopties':'Aanpassen','edit('+i+')',draft?'primary':'')
  if(w)b+=jobBtn('↑','up',i)+jobBtn('↓','down',i)+(s==='Wacht'?jobBtn('Pauze','hold',i):jobBtn('Hervat','resume',i))
- if(w&&S.status.ink?.black&&!JSON.parse(j.options||'{}')['black-only'])b+=jobBtn('Toch in zwart-wit','black',i)
+ if(w&&j.queue===S.epson&&S.status.ink?.black&&!JSON.parse(j.options||'{}')['black-only'])b+=jobBtn('Toch in zwart-wit','black',i)
  if(w||draft)b+=jobBtn('Annuleer','cancel',i)
  if(s==='Bij CUPS'&&S.admin)b+=jobBtn('Annuleer','stop',i)
  if(s==='Controle'&&S.admin)b+=jobBtn('Controle afsluiten','release',i)
  if(['Voltooid','Verstuurd'].includes(s))b+=jobBtn('Niet geprint','failed',i)
  if(finished.includes(s)&&j.available)b+=jobBtn('Opnieuw','copy',i)
  if(j.available&&!draft)b+=btn('PDF',"window.open('/pdf/"+i+"','_blank','noopener')")
- let label=s==='Wacht'&&(!S.status.usb||S.status.ink?.error)?'Wacht op printer':s
- return row(esc(j.name),'CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
+ let label=s==='Wacht'&&j.queue===S.epson&&(!S.status.usb||S.status.ink?.error)?'Wacht op printer':s
+ return row(esc(j.name),esc(j.queue)+' · CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
 }
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 function render(){
@@ -130,48 +150,52 @@ function render(){
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
  if(p.stuck)h+=card('CUPS zit vast',row('De printer neemt geen gegevens meer aan','Meestal is de inkt of het papier op. Kijk op het schermpje van de Epson. Zet de printer daarna uit en weer aan, of herstart CUPS.',S.admin?jobBtn('Herstart CUPS','cups',0):''))
- if(p.ink?.error)h+=card('Printer vraagt aandacht',row(esc(p.ink.error),(p.ink.black?'Bij een wachtende opdracht kun je kiezen voor Toch in zwart-wit. ':'')+'De printer print niets tot dit is opgelost, ook geen opdrachten via het netwerk. CUPSLink houdt nieuwe opdrachten vast. Opgelost? Zet de printer uit en weer aan, dan gaat de wachtrij verder. · gezien '+date(p.ink.checked),tag('Printen staat stil','warn')))
+ if(p.ink?.error)h+=card('Epson XP-322 vraagt aandacht',row(esc(p.ink.error),(p.ink.black?'Bij een wachtende opdracht kun je kiezen voor Toch in zwart-wit. ':'')+'De printer print niets tot dit is opgelost, ook geen opdrachten via het netwerk. CUPSLink houdt nieuwe opdrachten vast. Opgelost? Zet de printer uit en weer aan, dan gaat de wachtrij verder. · gezien '+date(p.ink.checked),tag('Printen staat stil','warn')))
  else if(p.last?.error)h+=card('Laatste printermelding',row(esc(p.last.error),'Gelezen '+date(p.last.checked)+'. De printer geeft nu geen status. Is dit nog niet opgelost, dan print hij niets.',tag('Mogelijk','warn')))
  if(S.pause)h+=tag('Doorsturen gepauzeerd','warn')
  if(active.some(j=>j.state==='Controle'))h+=tag('Controle nodig · wachtrij geblokkeerd','warn')
+ if(page===2||page===3)h+=picker('queueFilter',queueFilter,true)
+ if(page===2)active=active.filter(visibleQueue)
  const queue=card('Lokale wachtrij · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
  const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>'<div class="event"><time>'+date(x.ts)+'</time><span>'+esc(x.msg)+'</span></div>').join('')||row('Nog geen gebeurtenissen',''),S.events.length?btn('Kopiëren','copyText(eventText())'):'')
  const combined=(page===0||page===3)?[...history,...(S.admin?S.archive||[]:[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)):[]
  if(page===0){
- h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn')+'<h2>Epson XP-322</h2><p class="sub">'+(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.'))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+inkLevels(p)+'</section>'
+ h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+(S.printer===S.epson?tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn'):tag(p.device,'blue'))+'<h2>'+esc(S.printer===S.epson?'Epson XP-322':S.printer)+'</h2><p class="sub">'+(S.printer!==S.epson?esc(p.info||'CUPS-printer'):(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.')))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+(S.printer===S.epson?inkControl(p)+inkLevels(p):'')+'</section>'
  if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.error||p.config||'Avahi niet actief'),p.error||!p.config?'Bekijk de diagnose voor meer informatie':'Printen blijft werken. Bij Diagnose kun je dit herstellen.',btn('Diagnose','go(4)')))
  const recent=combined.slice(0,5).map(j=>{
   const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
-  return row(esc(j.name),esc(origin)+(j.created?' · '+date(j.created):''),tag(j.state,j.state==='Voltooid'?'':j.state==='Verstuurd'?'blue':'warn'))
+  return row(esc(j.name),esc(j.queue)+' · '+esc(origin)+(j.created?' · '+date(j.created):''),tag(j.state,j.state==='Voltooid'?'':j.state==='Verstuurd'?'blue':'warn'))
  }).join('')
  h+=queue+card((S.admin?'Printhistorie':'Lokale historie')+' · '+combined.length,recent||row('Nog geen afgeronde opdrachten',''),btn('Alle bekijken','go(3)'))+events(8)
  }
- if(page===1)h+='<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
- if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
+ if(page===1)h+=picker('printChoice',printChoice||S.printer)+'<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
+ if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(visibleQueue).filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
  if(page===3){
-  const merged=combined.filter(matches)
+  const merged=combined.filter(visibleQueue).filter(matches)
   h+='<input id="find" placeholder="Zoek document, nummer, gebruiker of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'
   if(p.archiveError)h+=row('Import mislukt',esc(p.archiveError))
   h+=card('Printhistorie · '+merged.length,merged.map(j=>j.source?remoteRow(j):job(j)).join('')||row('Geen resultaten',''))
  }
  if(page===4)h+=card('Printer en server',row('CUPS · '+esc(p.device),esc(p.error||p.info||'')+' '+esc(String(p.reason)==='none'?'':p.reason),S.admin&&p.device==='Gestopt'?jobBtn('Hervat','enable',0):'')+row('Netwerkdetectie',p.avahi?'Avahi draait':'Avahi niet actief',S.admin?jobBtn('Herstart Avahi','avahi',0):'')+row('CUPS-configuratie',p.config?.startsWith('Ongeldige')?'De regel JobPrivateValues staat los onderaan het bestand. CUPS negeert hem. Herstellen maakt eerst een back-up.':esc(p.config||'Geen bekende fouten gevonden'),S.admin?'<div class="tools">'+jobBtn('Valideren','check',0)+(p.config?.startsWith('Ongeldige')?jobBtn('Herstellen','fix',0):'')+'</div>':'')+row('Systeemlogs','CUPS-verzoeken, fouten en USB-meldingen',S.admin?jobBtn('Bekijken','logs',0):''))+events(300)
  if(page===6){
+ if(S.admin)h+=picker('defaultPrinter',S.printer)
  let list=p.printers||[],used=list.find(x=>x.name===S.printer),others=list.filter(x=>x!==used)
  let info=x=>esc([x.model,decodeURIComponent(x.uri),x.state,x.shared?'gedeeld op het netwerk':'niet gedeeld'].filter(Boolean).join(' · ')),test=x=>S.admin?btn('Testpagina',"action('testpage',0,{v:'"+esc(x.name)+"'})"):''
- h+=card(esc(used?.info||S.printer)+' · in gebruik',(used?row('Printer',info(used),test(used)):row('Printer niet gevonden in CUPS','Kies hieronder een andere printer of wacht tien seconden.'))+row('Standaardinstellingen',summary()+'. Geldt voor nieuwe opdrachten in CUPSLink en voor opdrachten die andere apparaten via het netwerk sturen. Een apparaat kan per opdracht een eigen keuze meesturen.',S.admin?btn('Wijzigen','setDefaults()','primary'):'')+(!used||used.uri.startsWith('usb://EPSON')?row('USB-verbinding',!p.usb?'Wacht op verbinding':p.usb==='on'?'Verbonden · automatische USB-slaap uit':'Verbonden · USB-slaap toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'USB-slaap toestaan':'USB-slaap uitzetten',p.usb==='on'?'sleep-on':'sleep-off',0):'')+row('Inkt en printermelding',p.ink?esc(p.ink.error||'Geen melding')+' · gezien '+date(p.ink.checked):esc(p.why||'Nog niet uitgelezen')+(p.last?' · laatste uitlezing '+date(p.last.checked)+': '+esc(p.last.error||'geen melding'):''),p.ink?.error?tag('Waarschuwing','warn'):'')+inkLevels(p):''))
+ h+=card(esc(used?.info||S.printer)+' · in gebruik',(used?row('Printer',info(used),test(used)):row('Printer niet gevonden in CUPS','Kies hieronder een andere printer of wacht tien seconden.'))+row('Standaardinstellingen',S.printer!==S.epson?'Volgens de CUPS-wachtrij':summary()+'. Geldt voor nieuwe opdrachten in CUPSLink en voor opdrachten die andere apparaten via het netwerk sturen. Een apparaat kan per opdracht een eigen keuze meesturen.',S.admin&&S.printer===S.epson?btn('Wijzigen','setDefaults()','primary'):'')+(S.printer===S.epson?row('USB-verbinding',!p.usb?'Wacht op verbinding':p.usb==='on'?'Verbonden · automatische USB-slaap uit':'Verbonden · USB-slaap toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'USB-slaap toestaan':'USB-slaap uitzetten',p.usb==='on'?'sleep-on':'sleep-off',0):''):''))
+ h+=card('Epson XP-322',inkControl(p)+inkLevels(p))
  h+=card('Andere printers in CUPS',others.map(x=>row(esc(x.info||x.name),info(x),'<span class="row" style="padding:0;gap:6px">'+test(x)+(S.admin?btn('Gebruik deze',"action('queue',0,{v:'"+esc(x.name)+"'})"):'')+'</span>')).join('')||row('Geen andere printers','Een nieuwe printer voeg je toe in CUPS. Daarna verschijnt hij hier.'))
  }
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.13','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.14','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
 }
 function group(i){return {3:2,4:5,6:5}[i]??i}
-function matches(j){return [j.name,j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
+function matches(j){return [j.name,j.queue,j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
 function remoteRow(j){
- const info=[(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
+ const info=[j.queue,(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
  return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),tag(j.state,j.state==='Voltooid'?'':'warn'))
 }
 async function upload(files){
@@ -185,10 +209,13 @@ const two={NORMAL:'Normaal',HIGH:'Fijn'},three={DRAFT:'Normaal',NORMAL:'Fijn',HI
 const paperTypes={PLAIN:['Gewoon papier',two],PMMATT:['Mat papier',two],PMPHOTO:['Glanzend fotopapier',three],PSGLOS:['Halfglanzend fotopapier',three],PLATINA:['Ultraglanzend fotopapier',{NORMAL:'Normaal',HIGH:'Extra fijn (foto)'}],ENV:['Envelop',two]}
 function fillQuality(want){let f=$('options').elements,list=paperTypes[f.paper.value][1];want=want||f.quality.value;f.quality.innerHTML=Object.entries(list).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('');f.quality.value=list[want]?want:Object.keys(list)[0]}
 function optionsChanged(){
- let f=$('options').elements,plain=['PLAIN','ENV'].includes(f.paper.value)
+ let f=$('options').elements,other=$('destination')&&$('destination').value!==S.epson
+ for(let k of ['Ink','PageSize','quality','paper'])f[k].parentElement.style.display=other?'none':''
+ if($('saveProfileDefaults'))$('saveProfileDefaults').hidden=other||S.printer!==S.epson
+ let plain=['PLAIN','ENV'].includes(f.paper.value)
  for(let o of f.PageSize.options)o.disabled=plain&&o.value[0]==='T'
  if(f.PageSize.selectedOptions[0]?.disabled)f.PageSize.value=f.PageSize.value.slice(1)
- if($('preview'))$('preview').style.filter=f.Ink.value==='MONO'?'grayscale(1)':''
+ if($('preview'))$('preview').style.filter=!other&&f.Ink.value==='MONO'?'grayscale(1)':''
 }
 function summary(){let o=S.defaults||{};return esc([sizeNames[o.PageSize],paperTypes[o.MediaType?.split('_')[0]]?.[0],paperTypes[o.MediaType?.split('_')[0]]?.[1][o.MediaType?.split('_')[1]],o.Ink==='MONO'?'Zwart-wit':'Kleur',o['fit-to-page']?'Passend maken':'Ware grootte'].filter(Boolean).join(' · '))}
 function setDefaults(){
@@ -201,12 +228,12 @@ async function saveDefaults(){let {PageSize,MediaType,Ink,...o}=getopts(),opts={
 function edit(id,all=false){
  let j=S.jobs.find(j=>j.id===id),opts=JSON.parse(j.options),ids=all?S.jobs.filter(x=>x.state==='Concept').map(x=>x.id):[id]
  let fields=[['PageSize','Formaat',sizeNames],['paper','Papiersoort',Object.fromEntries(Object.entries(paperTypes).map(([k,v])=>[k,v[0]]))],['quality','Kwaliteit',{}],['Ink','Kleur',{COLOR:'Kleur',MONO:'Zwart-wit'}],['orientation-requested','Richting',{'':'Automatisch',3:'Staand',4:'Liggend'}],['number-up','Pagina’s per vel',{1:1,2:2,4:4,6:6,9:9,16:16}],['fit-to-page','Schaal',{true:'Passend maken','':'Ware grootte'}]]
- modal.innerHTML='<div class="bar"><h2 class="grow">'+(all?ids.length+' bestanden · eerste voorbeeld':esc(j.name))+'</h2>'+btn('Sluiten','modal.close()')+'</div><img alt="Voorbeeld" id="preview" src="/preview/'+id+'/1"><div class="tools">'+btn('‹','flip(-1)')+'<span id="pn">1 / '+j.pages+'</span>'+btn('›','flip(1)')+'</div><form id="options"><label>Exemplaren<input name="copies" type="number" value="1" min="1" max="50" required></label><label>Pagina’s<input name="page-ranges" placeholder="Alle of 1-3,5"></label>'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar">'+btn('Profiel laden','profile(false)')+btn('Profiel bewaren','profile(true)')+(S.admin?btn('Als standaard','saveDefaults()'):'')+'<span class="grow"></span><button class="primary" form="options">'+(j.state==='Concept'?'In wachtrij plaatsen':'Opslaan')+'</button></div><small id="issue"></small>'
- let current=1;window.flip=delta=>{current=Math.max(1,Math.min(j.pages,current+delta));$("preview").src="/preview/"+id+"/"+current;$("pn").textContent=current+" / "+j.pages};fillQuality();setopts({'orientation-requested':'',...S.defaults,...(opts.MediaType?{'fit-to-page':'',...opts}:{copies:opts.copies||1})});$('options').onchange=optionsChanged;modal.showModal()
+ modal.innerHTML='<div class="bar"><h2 class="grow">'+(all?ids.length+' bestanden · eerste voorbeeld':esc(j.name))+'</h2>'+btn('Sluiten','modal.close()')+'</div>'+picker('destination',all||j.state==='Concept'&&!Object.keys(opts).length?printChoice||S.printer:j.queue)+'<img alt="Voorbeeld" id="preview" src="/preview/'+id+'/1"><div class="tools">'+btn('‹','flip(-1)')+'<span id="pn">1 / '+j.pages+'</span>'+btn('›','flip(1)')+'</div><form id="options"><label>Exemplaren<input name="copies" type="number" value="1" min="1" max="50" required></label><label>Pagina’s<input name="page-ranges" placeholder="Alle of 1-3,5"></label>'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar">'+btn('Profiel laden','profile(false)')+btn('Profiel bewaren','profile(true)')+(S.admin?'<span id="saveProfileDefaults">'+btn('Als standaard','saveDefaults()')+'</span>':'')+'<span class="grow"></span><button class="primary" form="options">'+(j.state==='Concept'?'In wachtrij plaatsen':'Opslaan')+'</button></div><small id="issue"></small>'
+ let current=1;window.flip=delta=>{current=Math.max(1,Math.min(j.pages,current+delta));$("preview").src="/preview/"+id+"/"+current;$("pn").textContent=current+" / "+j.pages};fillQuality();setopts({'orientation-requested':'',...S.defaults,...(Object.keys(opts).length?{'fit-to-page':'',...opts}:{copies:1})});$('options').onchange=optionsChanged;modal.showModal()
  $('options').onsubmit=async e=>{e.preventDefault();let opts=getopts();let submit=e.submitter;submit.disabled=true
- try{await api('action',all?{a:'batch',ids,opts}:{a:j.state==='Concept'?'send':'edit',id,opts});modal.close();await refresh();go(2)}catch(err){$('issue').textContent=err.message;submit.disabled=false;await refresh()}}
+ try{let queue=$('destination').value;await api('action',all?{a:'batch',ids,opts,queue}:{a:j.state==='Concept'?'send':'edit',id,opts,queue});queueFilter='';modal.close();await refresh();go(2)}catch(err){$('issue').textContent=err.message;submit.disabled=false;await refresh()}}
 }
 function setopts(o){if(o.MediaType){let [paper,quality]=o.MediaType.split('_');$('options').elements.paper.value=paper;fillQuality(quality)}for(let [k,v] of Object.entries(o))if($('options').elements[k])$('options').elements[k].value=v;optionsChanged()}
 function profile(save){if(save){let o=getopts();delete o['page-ranges'];localStorage.profile=JSON.stringify(o);$('issue').textContent='Profiel bewaard op dit apparaat'}else setopts(JSON.parse(localStorage.profile||'{}'))}
-refresh();setInterval(()=>{if(S&&!modal.open&&!busy&&!document.hidden)refresh()},6000)
+refresh();setInterval(()=>{if(S&&!modal.open&&!busy&&!document.hidden&&document.activeElement?.tagName!=='SELECT')refresh()},6000)
 </script></html>

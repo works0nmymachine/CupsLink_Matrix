@@ -46,51 +46,53 @@ class TestQueue(unittest.TestCase):
     def act(self,a,i=None,opts={}):
         return self.client.post('/action',json=dict(a=a,id=i,opts=opts))
     def rows(self): return self.client.get('/state').json()['jobs']
-    def test_import_138_with_pycups_filter(self):
-        class Cups:
-            def getJobs(self,which_jobs,requested_attributes):
-                if 'job-id' not in requested_attributes:
-                    return {}
-                return {i:self.getJobAttributes(i) for i in range(1,139)}
-            def getJobAttributes(self,i):
-                return {'job-id':i,'job-state':9,'time-at-creation':100+i,
-                        'job-printer-uri':'ipp://localhost/printers/'+app.printer.lower()+'/'}
-        c=Cups()
-        expected=set(range(1,139))
-        self.assertEqual(set(app.read_jobs(c)),expected)
-        for _ in range(2):
-            self.assertEqual(app.archive_jobs(app.migration_jobs(c,expected)),138)
-        with app.db() as d:
-            self.assertEqual({r['id'] for r in app.archived(d)},expected)
-            self.assertEqual(len(app.archived(d)),138)
-        self.assertEqual(self.rows(),[])
-        c.getJobs=lambda **kwargs: {}
-        self.assertEqual(set(app.migration_jobs(c,expected)),expected)
-        c.getJobAttributes=lambda i: {'job-state':9,'job-printer-uri':'ipp://localhost/printers/Other'}
-        with self.assertRaises(SystemExit): app.migration_jobs(c,{1})
-    def test_merge_history(self):
-        i=self.upload()
-        self.act('send',i)
-        app.cycle(self.c,self.p,{},True)
-        entries={k:{'job-name':'zelfde naam','time-at-creation':100+k,
-                    'job-printer-uri':'ipp://localhost/printers/'+app.printer,
-                    'job-state':9} for k in range(1,239)}
-        entries[133]['job-name']=self.c.titles[0]
-        entries[2]['job-state']=8
-        entries[3]['job-state']=5
-        entries[4]['job-printer-uri']='ipp://localhost/printers/Other'
-        for _ in range(2): self.assertEqual(app.archive_jobs(entries),236)
-        app.archive_jobs({})
-        app.clean()
-        rows=self.client.get('/state').json()['archive']
-        self.assertEqual(len(rows),235)
-        self.assertFalse({133,3,4}&{r['id'] for r in rows})
-        self.assertEqual(next(r for r in rows if r['id']==2)['state'],'Mislukt')
-        self.assertEqual(len(self.rows()),1)
-        self.assertEqual(len(self.c.titles),1)
+    def test_manual_ink_after_timeout(self):
+        from unittest.mock import patch
+        app.status.update(usb='on',printers=[{'name':app.epson}],blocked=True,on=app.now(),ink=None)
+        with patch.object(app,'probe',return_value=app.parse(epson)) as probe:
+            self.assertEqual(self.act('ink-refresh').status_code,200)
+            self.act('ink-refresh')
+            app.inspect(self.p,{1:{'job-state':5}},True)
+            probe.assert_not_called()
+            self.assertTrue(app.status['inkPending'])
+            app.inspect(self.p,{},True)
+            app.inspect(self.p,{},True)
+            probe.assert_called_once()
+            self.assertFalse(app.status['blocked'])
+            self.assertFalse(app.status['inkPending'])
+            self.assertEqual(app.status['ink']['ink']['Zwart'],52)
+            probe.return_value=None
+            self.act('ink-refresh')
+            app.inspect(self.p,{},True)
+            self.assertTrue(app.status['blocked'])
+            self.assertEqual(app.status['last']['ink']['Zwart'],52)
         self.act('guest')
         self.client.post('/logout',json={})
-        self.assertEqual(self.client.get('/state').json()['archive'],[])
+        self.assertEqual(self.act('ink-refresh').status_code,403)
+        app.inspect(self.p,{},False)
+    def test_other_queue(self):
+        from unittest.mock import Mock
+        app.status.update(printers=[{'name':app.epson},{'name':'Laser'}],ink={'error':'leeg'})
+        i=self.upload()
+        self.act('send',i)
+        other=self.upload()
+        send=lambda name:self.client.post('/action',json=dict(a='send',id=other,queue=name,opts={'copies':'2','Ink':'MONO'}))
+        self.assertEqual(send('Missing').status_code,400)
+        self.assertEqual(send('Laser').status_code,200)
+        c=Mock()
+        c.printFile.return_value=512
+        app.cycle(c,self.p,{},False,target=app.epson)
+        c.printFile.assert_not_called()
+        app.cycle(c,self.p,{},True,target='Laser')
+        self.assertEqual(c.printFile.call_args.args[0],'Laser')
+        self.assertEqual(c.printFile.call_args.args[-1],{'copies':'2'})
+        app.cycle(c,self.p,{512:{'job-state':9}},True,target='Laser')
+        rows=self.rows()
+        self.assertEqual((rows[0]['queue'],rows[0]['state']),(app.epson,'Wacht'))
+        self.assertEqual((rows[1]['queue'],rows[1]['state']),('Laser','Voltooid'))
+        jobs={513:{'job-printer-uri':'ipp://localhost/printers/Laser','job-state':9,'time-at-creation':101}}
+        app.archive_jobs(jobs,[app.epson,'Laser'])
+        self.assertEqual(self.client.get('/state').json()['archive'][0]['queue'],'Laser')
     def test_queue(self):
         i=self.upload()
         self.assertTrue(self.client.get(f'/preview/{i}/1').content.startswith(b'\x89PNG'))

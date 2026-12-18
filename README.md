@@ -1,4 +1,12 @@
-# CUPSLink 0.1.12
+# CUPSLink 0.1.14
+
+## Bijwerken vanaf 0.1.12 of 0.1.13
+
+Voer in de projectmap `git pull --ff-only && sudo bash update-portal.sh` uit wanneer er geen actieve afdruk is. Het script stopt alleen CUPSLink, maakt een afgeschermde back-up en voegt de printer aan de lokale opdrachten toe. Er is geen nieuwe historie-import nodig. Bestaande opdrachten krijgen de gekoppelde archiefprinter of, als die ontbreekt, de tot nu toe ingestelde printer.
+
+Kies onder Beheer → Printers de standaardprinter voor nieuwe opdrachten. Onder Printen en in de printopties kun je een andere geïnstalleerde CUPS-wachtrij kiezen. De keuze wordt per opdracht bewaard. Een gast met printtoegang kan ook deze wachtrijen gebruiken. Voor andere printers gebruikt CUPSLink de printerstandaarden voor papier en kleur. Het Epson-inktniveau en de USB-controle horen bij de XP-322. Filter Wachtrij en Historie op printer.
+
+Via Overzicht of Beheer → Printers kan de beheerder de Epson opnieuw uitlezen. Bij een eerdere time-out mag dit ook zonder de printer uit te schakelen. De knop wacht maximaal twee minuten op een vrije wachtrij. De getoonde tijd hoort bij de laatste ontvangen status. Er wordt geen USB-reset uitgevoerd.
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
 

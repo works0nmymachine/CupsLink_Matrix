@@ -11,7 +11,8 @@ import textwrap
 os.umask(0o077)
 root=Path(os.environ.get("STATE_DIRECTORY","data")).resolve()
 root.mkdir(exist_ok=True)
-printer=os.getenv('QUEUE','EPSON_XP-322_323_325_Series')
+epson='EPSON_XP-322_323_325_Series'
+printer=os.getenv('QUEUE',epson)
 demo=os.getenv("DEMO")=="1"
 lock=threading.RLock()
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
@@ -34,6 +35,12 @@ with db() as d:
     CREATE TABLE IF NOT EXISTS events(ts INTEGER,msg TEXT);
     CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
     """)
+    if 'queue' not in {r[1] for r in d.execute('PRAGMA table_info(jobs)')}:
+        d.execute("ALTER TABLE jobs ADD COLUMN queue TEXT")
+    d.execute("""UPDATE jobs SET queue=COALESCE(
+        (SELECT a.queue FROM cups_archive a WHERE a.local_id=jobs.id LIMIT 1),
+        (SELECT v FROM settings WHERE k='queue'),?) WHERE queue IS NULL""",(printer,))
+
 def now(): return int(time.time())
 def event(d,msg): d.execute("INSERT INTO events VALUES(?,?)",(now(),msg))
 def get(d,k,default=''):
@@ -56,9 +63,9 @@ def change(d,r,state,detail='',cid=None):
     if (r['state'],r['detail'],r['cid'])==(state,detail,cid): return
     d.execute("UPDATE jobs SET state=?,detail=?,cid=?,updated=? WHERE id=?",(state,detail,cid,now(),r['id']))
     event(d,f"#{r['id']} · {state}"+(f' · {detail}' if detail else ''))
-def add(d,name,path,opt,pages,state='Concept'):
+def add(d,name,path,opt,pages,state='Concept',queue=None):
     token=secrets.token_hex(16)
-    i=d.execute("INSERT INTO jobs(name,token,state,created,updated,options,pos,detail,pages) VALUES(?,?,?,?,?,?,(select coalesce(max(pos),0)+1 from jobs),'',?)",(name,token,state,now(),now(),json.dumps(opt),pages)).lastrowid
+    i=d.execute("INSERT INTO jobs(name,token,state,created,updated,options,pos,detail,pages,queue) VALUES(?,?,?,?,?,?,(select coalesce(max(pos),0)+1 from jobs),'',?,?)",(name,token,state,now(),now(),json.dumps(opt),pages,queue or printer)).lastrowid
     shutil.copyfile(path,root/(token+'.pdf'))
     event(d,f"#{i} · {state} · {name}")
     return i
@@ -107,18 +114,27 @@ def leave_d4(device):
     finally: os.close(fd)
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
-    status.update(why='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.',timeout=False)
+    status.update(why='Geen Epson USB-printerpoort beschikbaar. Controleer de USB-verbinding.',timeout=False)
     for node in Path('/sys/class/usbmisc').glob('lp*'):
         try:
-            if ((node/'device').resolve().parent/'idVendor').read_text().strip()!='04b8': continue
+            dev=(node/'device').resolve().parent
+            if (dev/'idVendor').read_text().strip()!='04b8' or (dev/'idProduct').read_text().strip()!='08bf': continue
             device='/dev/usb/'+node.name
-            if status.get('stale'): leave_d4(device)
+            if status.get('stale'):
+                leave_d4(device)
+                status['stale']=False
             p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r',device],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'LC_ALL':'C'},timeout=15)
         except (OSError,subprocess.TimeoutExpired) as e:
-            status.update(why='Uitlezen mislukt: '+type(e).__name__,timeout=isinstance(e,subprocess.TimeoutExpired))
+            if isinstance(e,subprocess.TimeoutExpired):
+                status.update(stale=True,timeout=True,why=quiet)
+                try: status['stale']=not leave_d4(device)
+                except OSError: pass
+            else:
+                status.update(why='USB uitlezen mislukt · '+str(e),timeout=False)
             continue
         found=parse(p.stdout.decode(errors='replace'))
-        status['stale']=not leave_d4(device)
+        try: status['stale']=not leave_d4(device)
+        except OSError: status['stale']=True
         if found: return found
         lines=p.stderr.decode(errors='replace').strip().splitlines()
         status['why']='Printer gaf geen status: '+(lines[-1][:200] if lines else 'geen uitvoer')
@@ -127,28 +143,40 @@ def probe():
 WAKE=40   # seconds after power-on before the first read; earlier reads get "Unknown printer"
 RETRY=60  # seconds between start-up attempts
 TRIES=3   # start-up attempts per power-on
-quiet='Printer reageert niet op de inktvraag. Zet hem uit en aan om opnieuw te lezen.'
+quiet='Geen antwoord binnen 15 seconden. Probeer opnieuw wanneer de Epson gereed is.'
 def inspect(p,jobs,connected):
     """Read the printer once after it comes on and once after each CUPSLink job, never in a loop."""
+    manual=bool(status.get('inkPending'))
     if not connected:
-        status.update(ink=None,on=0,tries=0,blocked=False)
+        status.update(ink=None,on=0,tries=0,blocked=False,stale=False,inkPending=False,why='Geen USB-verbinding met de Epson.')
         return None
     if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None)
-    if status.get('blocked') or p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
+    if status.get('blocked') and not manual: return None
+    if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
     with db() as d: r=d.execute("SELECT id FROM jobs WHERE state='Bij CUPS' AND detail=? AND updated<=?",(checking,now()-10)).fetchone()
     job=r['id'] if r else None
     startup=not status.get('ink') and status.get('tries',0)<TRIES and now()-status['on']>=WAKE and now()-status.get('asked',0)>=RETRY
-    if not (startup or job and status.get('read')!=job): return None
+    if not (manual or startup or job and status.get('read')!=job): return None
+    status.update(inkReading=True,inkPending=False,why='',timeout=False)
     status['asked']=now()
     if job: status['read']=job
     else: status['tries']=status.get('tries',0)+1
-    look=probe()
+    try:
+        look=probe()
+    except Exception as exc:
+        status.update(why='Uitlezen mislukt · '+str(exc),stale=True)
+        look=None
+    finally:
+        status['inkReading']=False
+    if manual:
+        with db() as d: event(d,'Epson · '+('Opnieuw uitgelezen' if look else status.get('why') or quiet))
     if job: status['result']=(job,look)
     if look:
+        status.update(blocked=False,why='' if look.get('ink') else 'Status ontvangen zonder inktniveaus.',tries=0)
         status['ink']=status['last']=look
         with db() as d: put(d,'ink',json.dumps(look))
-    elif status.get('timeout') or not job and status['tries']>=TRIES:
-        status.update(blocked=True,why=quiet)
+    elif manual or status.get('timeout') or not job and status['tries']>=TRIES:
+        status.update(blocked=True,why=status.get('why') or quiet)
     return look
 def stuck(p,jobs):
     # A printer in error can keep the USB backend waiting after its job has ended.
@@ -176,10 +204,13 @@ history_fields=['job-id','job-name','job-state','job-state-message','job-printer
                 'time-at-creation','job-originating-user-name','job-originating-host-name',
                 'job-impressions-completed','job-media-sheets-completed','job-k-octets']
 
-def queue_matches(j):
+def job_queue(j):
     from urllib.parse import urlsplit, unquote
     path=unquote(urlsplit(str(j.get('job-printer-uri') or '')).path)
-    return path.rstrip('/').rsplit('/',1)[-1].casefold()==printer.casefold()
+    return path.rstrip('/').rsplit('/',1)[-1]
+
+def queue_matches(j,target=None):
+    return job_queue(j).casefold()==(target or printer).casefold()
 
 def read_jobs(c,which='all'):
     # pycups only includes entries with an explicit job-id in the IPP reply.
@@ -205,22 +236,25 @@ def migration_jobs(c,expected):
         raise SystemExit(f'Import gestopt. {len(errors)} ontbrekende opdrachten. Eerste meldingen: {errors[:5]}')
     return ready
 
-def archive_jobs(jobs):
+def archive_jobs(jobs,queues=None):
     """Snapshot terminal IPP records. This table is never read by the dispatcher."""
     with db() as d:
-        local=list(d.execute("SELECT id,token,name,cid,created FROM jobs"))
+        known={q.casefold():q for q in (queues or [printer])}
+        local=list(d.execute("SELECT id,token,name,cid,created,queue FROM jobs"))
         tickets={'CL-'+r['token']:r for r in local}
         ids={r['cid']:r for r in local if r['cid']}
         records=[]
         for cid,j in jobs.items():
             state=j.get('job-state')
-            if state not in (7,8,9) or not queue_matches(j):
+            queue=known.get(job_queue(j).casefold())
+            if state not in (7,8,9) or not queue:
                 continue
             created=int(j.get('time-at-creation') or 0)
             title=j.get('job-name') or ''
             match=tickets.get(title)
             if match is None and not title and cid in ids and created>=ids[cid]['created']-60:
                 match=ids[cid]
+            if match and match['queue']!=queue: match=None
             source='CUPSLink' if match or re.fullmatch('CL-[0-9a-f]{32}',title) else 'CUPS'
             name=match['name'] if match else ('Document' if source=='CUPSLink' else title or 'Privé')
             meta=dict(name=name,state=states[state],source=source,
@@ -228,7 +262,7 @@ def archive_jobs(jobs):
                       host=j.get('job-originating-host-name') or '',
                       pages=j.get('job-impressions-completed'),sheets=j.get('job-media-sheets-completed'),
                       kib=j.get('job-k-octets'),detail=j.get('job-state-message') or '')
-            records.append((printer,cid,created,match['id'] if match else None,json.dumps(meta),now()))
+            records.append((queue,cid,created,match['id'] if match else None,json.dumps(meta),now()))
         d.executemany("""INSERT INTO cups_archive VALUES(?,?,?,?,?,?)
             ON CONFLICT(queue,cid,created) DO UPDATE SET
             local_id=excluded.local_id, payload=excluded.payload
@@ -237,14 +271,15 @@ def archive_jobs(jobs):
 
 def archived(d):
     rows=d.execute("""SELECT a.* FROM cups_archive a LEFT JOIN jobs j ON j.id=a.local_id
-                      WHERE a.queue=? AND j.id IS NULL ORDER BY a.created DESC""",(printer,))
-    return [dict(id=r['cid'],created=r['created'],**json.loads(r['payload'])) for r in rows]
+                      WHERE j.id IS NULL ORDER BY a.created DESC""")
+    return [dict(id=r['cid'],queue=r['queue'],created=r['created'],**json.loads(r['payload'])) for r in rows]
 
-def cycle(c,p,jobs,connected,look=None):
+def cycle(c,p,jobs,connected,look=None,target=None):
+    target=target or printer
     global remote
-    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and queue_matches(v) and not str(v.get('job-name','')).startswith('CL-')][:200]
+    remote=[dict(id=k,queue=job_queue(v),name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and job_queue(v) and not str(v.get('job-name','')).startswith('CL-')][:200]
     with db() as d:
-        r=d.execute("SELECT * FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1").fetchone()
+        r=d.execute("SELECT * FROM jobs WHERE queue=? AND state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1",(target,)).fetchone()
         if r:
             title='CL-'+r['token']
             cid=r['cid'] or next((k for k,j in jobs.items() if j.get('job-name')==title),None)
@@ -258,6 +293,7 @@ def cycle(c,p,jobs,connected,look=None):
                 change(d,r,'Controle','Overdracht onzeker. Controleer de uitvoer.',cid)
                 return
             state=j.get('job-state')
+            if state==9 and target!=epson: return change(d,r,'Voltooid','Volgens CUPS',cid)
             if state==9: return confirm(d,r,cid,look)
             msg=str(j.get('job-state-message') or states.get(state,''))
             if state not in (7,8,9) and now()-r['updated']>900: msg+=' · Controleer voortgang'
@@ -266,15 +302,15 @@ def cycle(c,p,jobs,connected,look=None):
             return
         if shutil.disk_usage(root).free<128*1024**2: return
         if not connected or not p.get('printer-is-accepting-jobs') or p.get('printer-state')!=3 or get(d,'pause')=='1': return
-        ink=status.get('ink') or {}
+        ink=(status.get('ink') or {}) if target==epson else {}
         if ink.get('error') and not ink.get('black'): return
         # During a colour error only jobs the user explicitly switched to black may pass.
-        r=next((r for r in d.execute("SELECT * FROM jobs WHERE state='Wacht' ORDER BY pos") if not ink.get('error') or 'black-only' in json.loads(r['options'])),None)
+        r=next((r for r in d.execute("SELECT * FROM jobs WHERE queue=? AND state='Wacht' ORDER BY pos",(target,)) if not ink.get('error') or 'black-only' in json.loads(r['options'])),None)
         if not r: return
         change(d,r,'Overdracht')
     # Commit the unique ticket before crossing the process boundary.
     try:
-        cid=c.printFile(printer,str(file(r)),'CL-'+r['token'],{k:v for k,v in json.loads(r['options']).items() if k!='black-only'})
+        cid=c.printFile(target,str(file(r)),'CL-'+r['token'],{k:v for k,v in json.loads(r['options']).items() if k!='black-only'})
     except Exception as e:
         with db() as d: change(d,r,'Controle',str(e))
     else:
@@ -310,18 +346,32 @@ def worker():
                 try: status['config']='Ongeldige regel in de CUPS-configuratie' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
                 except OSError: status['config']='Configuratie niet leesbaar'
             c=connection()
-            if n%10==1: status['printers']=printers(c)
-            p=c.getPrinterAttributes(printer)
-            status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
+            status['printers']=printers(c)
+            names={x['name'] for x in status['printers']}
             jobs=read_jobs(c)
             if n%6==1:
                 try:
-                    status['archiveCount']=archive_jobs(jobs)
+                    status['archiveCount']=archive_jobs(jobs,names)
                     status['archiveError']=''
                 except Exception as exc:
                     status['archiveError']=str(exc)
-            status['stuck']=stuck(p,jobs)
-            cycle(c,p,jobs,power,inspect(p,jobs,power))
+            with db() as d:
+                targets={r[0] for r in d.execute("SELECT DISTINCT queue FROM jobs WHERE state IN ('Wacht','Bij CUPS','Controle','Overdracht')")}
+            targets.update([printer,epson])
+            if status.get('inkPending') and now()-status['inkPending']>120:
+                status.update(inkPending=False,why='Printer bleef bezet. Probeer het later opnieuw.')
+            status.update(cups=True,ready=False,device='Niet beschikbaar',error='',info='',reason=[],stuck=False)
+            for target in sorted(targets):
+                try:
+                    present=target in names
+                    p=c.getPrinterAttributes(target) if present else {}
+                    subset={k:j for k,j in jobs.items() if queue_matches(j,target)}
+                    if target==printer and present:
+                        status.update(ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),stuck=stuck(p,subset))
+                    look=inspect(p,subset,power) if target==epson and present else None
+                    cycle(c,p,jobs,present and (target!=epson or power),look,target)
+                except Exception as exc:
+                    status['error']=f'{target}: {exc}'
         except Exception as e:
             status.update(cups=False,error=str(e),device='Onbekend',ready=False,stuck=False,since=0)
         key=(status.get('cups'),status.get('usb'),status.get('device'),status.get('error'),status.get('avahi'),(status.get('ink') or {}).get('error'))
@@ -376,7 +426,7 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+        return dict(epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
@@ -454,10 +504,28 @@ def helper(action):
             return s.makefile().read()
     except OSError: raise HTTPException(503,'Lokale beheerfunctie niet beschikbaar')
 
+def set_job_options(d,r,data):
+    target=data.get('queue',r['queue'])
+    if target not in {printer,r['queue'],*[x['name'] for x in status.get('printers',[])]}:
+        raise HTTPException(400,'Onbekende printer')
+    opts=validate(data['opts'],r['pages'])
+    if target!=epson:
+        for key in ('Ink','MediaType','PageSize','black-only'):
+            opts.pop(key,None)
+    d.execute("UPDATE jobs SET options=?,queue=? WHERE id=?",(json.dumps(opts),target,r['id']))
+
 @app.post('/action')
 def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a=='ink-refresh':
+        with lock:
+            if not status.get('usb'): raise HTTPException(409,'Epson niet via USB verbonden')
+            if not any(x['name']==epson for x in status.get('printers',[])):
+                raise HTTPException(409,'Epson-wachtrij ontbreekt in CUPS')
+            if not status.get('inkReading') and not status.get('inkPending'):
+                status['inkPending']=now()
+        return True
     if a in ('logs','check','fix','enable','avahi','cups','sleep-on','sleep-off'):
         result=helper(a)
         if a.startswith('sleep'): status['usb']=usb()
@@ -475,8 +543,7 @@ def act(req:Request,data:dict):
             for i in ids:
                 r=d.execute("SELECT * FROM jobs WHERE state='Concept' AND id=?",(i,)).fetchone()
                 if not r: raise HTTPException(409,'Selectie gewijzigd')
-                opts=validate(data['opts'],r['pages'])
-                d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),i))
+                set_job_options(d,r,data)
                 change(d,r,'Wacht')
             return True
         if a in ('guest','pause'):
@@ -514,12 +581,11 @@ def act(req:Request,data:dict):
         r=d.execute('SELECT * FROM jobs WHERE id=?',(data.get('id'),)).fetchone()
         if not r: raise HTTPException(404,'Opdracht ontbreekt')
         s=r['state']
-        if a=='copy' and s in done and file(r).exists(): return add(d,r['name'],file(r),{k:v for k,v in json.loads(r['options']).items() if k!='black-only'},r['pages'])
+        if a=='copy' and s in done and file(r).exists(): return add(d,r['name'],file(r),{k:v for k,v in json.loads(r['options']).items() if k!='black-only'},r['pages'],queue=r['queue'])
         if a in ('edit','send') and s in (*pending,'Concept'):
-            opts=validate(data['opts'],r['pages'])
-            d.execute('UPDATE jobs SET options=? WHERE id=?',(json.dumps(opts),r['id']))
+            set_job_options(d,r,data)
             if s=='Concept' and a=='send': change(d,r,'Wacht')
-        elif a=='black' and s in pending:
+        elif a=='black' and s in pending and r['queue']==epson:
             opts=json.loads(r['options'])
             size=opts.get('PageSize','A4')
             paper=opts.get('MediaType','')

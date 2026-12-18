@@ -7,13 +7,19 @@ vm.runInNewContext(script.split('refresh();setInterval')[0]+
 S.archive=Array.from({length:136},(_,i)=>({source:'CUPS',state:'Voltooid',id:i+1,name:'Archief-'+(i+1)+'!',created:i+1}))
 go(0);checkHistory(main.innerHTML)
 go(3);checkAll(main.innerHTML)
-S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
+S.printer=S.epson='Epson';S.status.printers=[{name:'Epson'},{name:'Laser'}]
+S.archive[0].queue='Laser'
+go(1);checkPicker(main.innerHTML)
+queueFilter='Laser';go(2);queueFilter='Laser';go(3);checkFiltered(main.innerHTML)
+queueFilter='';S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
-for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,checkHistory(h){
+for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,checkPicker(h){assert(h.includes('value="Epson" selected'));assert(h.includes('value="Laser"'))},
+checkFiltered(h){assert(h.includes('Printhistorie · 1<'));assert(h.includes('Laser · CUPS #1'))},
+checkHistory(h){
  assert(h.includes('Printhistorie · 139'))
  assert.equal((h.match(/Archief-/g)||[]).length,5)
  assert(h.indexOf('Archief-136!')<h.indexOf('Archief-135!'))
  assert(h.includes('Alle bekijken'))
-},checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(!h.includes('Archief-'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
+},checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(!h.includes('Archief-'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){if(i===0||i===6)assert(h.includes('Inkt opnieuw uitlezen'));assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
