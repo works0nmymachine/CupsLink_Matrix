@@ -49,7 +49,7 @@ const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M6 9V3h12v
 const icon=i=>'<svg viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const btn=(label,fn,cls='')=>'<button class="'+cls+'" onclick="'+fn+'">'+label+'</button>'
-const date=t=>new Date(t*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+const date=t=>new Date(t*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
 const tag=(s,c='')=>'<span class="tag '+c+'">'+esc(s)+'</span>'
 const inkColors={'Zwart':'#3b4350','Blauw (cyaan)':'#00a5dc','Rood (magenta)':'#dc2a86','Geel':'#f3c800'}
 const inkLevels=p=>{
@@ -118,7 +118,7 @@ function job(j){
  if(finished.includes(s)&&j.available)b+=jobBtn('Opnieuw','copy',i)
  if(j.available&&!draft)b+=btn('PDF',"window.open('/pdf/"+i+"','_blank','noopener')")
  let label=s==='Wacht'&&(!S.status.usb||S.status.ink?.error)?'Wacht op printer':s
- return row(esc(j.name),'#'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
+ return row(esc(j.name),'CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
 }
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 function render(){
@@ -143,7 +143,12 @@ function render(){
  }
  if(page===1)h+='<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
  if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
- if(page===3)h+='<input id="find" placeholder="Zoek naam, nummer of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'+card('CUPSLink',history.filter(matches).map(job).join('')||row('Geen resultaten',''))+card('Via andere apparaten',S.remote.filter(matches).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
+ if(page===3){
+  const merged=[...history,...(S.archive||[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)).filter(matches)
+  h+='<input id="find" placeholder="Zoek document, nummer, gebruiker of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'
+  if(p.archiveError)h+=row('Import mislukt',esc(p.archiveError))
+  h+=card('Printhistorie · '+merged.length,merged.map(j=>j.source?remoteRow(j):job(j)).join('')||row('Geen resultaten',''))
+ }
  if(page===4)h+=card('Printer en server',row('CUPS · '+esc(p.device),esc(p.error||p.info||'')+' '+esc(String(p.reason)==='none'?'':p.reason),S.admin&&p.device==='Gestopt'?jobBtn('Hervat','enable',0):'')+row('Netwerkdetectie',p.avahi?'Avahi draait':'Avahi niet actief',S.admin?jobBtn('Herstart Avahi','avahi',0):'')+row('CUPS-configuratie',p.config?.startsWith('Ongeldige')?'De regel JobPrivateValues staat los onderaan het bestand. CUPS negeert hem. Herstellen maakt eerst een back-up.':esc(p.config||'Geen bekende fouten gevonden'),S.admin?'<div class="tools">'+jobBtn('Valideren','check',0)+(p.config?.startsWith('Ongeldige')?jobBtn('Herstellen','fix',0):'')+'</div>':'')+row('Systeemlogs','CUPS-verzoeken, fouten en USB-meldingen',S.admin?jobBtn('Bekijken','logs',0):''))+events(300)
  if(page===6){
  let list=p.printers||[],used=list.find(x=>x.name===S.printer),others=list.filter(x=>x!==used)
@@ -153,14 +158,17 @@ function render(){
  }
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.10','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.11','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
 }
 function group(i){return {3:2,4:5,6:5}[i]??i}
-function matches(j){return [j.name,j.id,j.state].join(' ').toLowerCase().includes(search.toLowerCase())}
-function remoteRow(j){return row(esc(j.name),'CUPS #'+j.id+' · '+date(j.created),tag(j.state,'blue'))}
+function matches(j){return [j.name,j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
+function remoteRow(j){
+ const info=[(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
+ return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),tag(j.state,j.state==='Voltooid'?'':'warn'))
+}
 async function upload(files){
  if(busy)return
  busy=true;render();let ids=[]

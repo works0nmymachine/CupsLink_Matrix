@@ -28,6 +28,9 @@ def db():
 with db() as d:
     d.executescript("""
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token TEXT UNIQUE,state TEXT,created INTEGER,updated INTEGER,options TEXT,cid INTEGER,pos INTEGER,detail TEXT,pages INTEGER);
+    CREATE TABLE IF NOT EXISTS cups_archive(
+        queue TEXT,cid INTEGER,created INTEGER,local_id INTEGER,payload TEXT,imported INTEGER,
+        PRIMARY KEY(queue,cid,created));
     CREATE TABLE IF NOT EXISTS events(ts INTEGER,msg TEXT);
     CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
     """)
@@ -169,9 +172,48 @@ def confirm(d,r,cid,look):
     elif look and look['state'] in ('Idle','Sleeping'): change(d,r,'Voltooid','',cid)
     elif age>(900 if look else 120): change(d,r,'Verstuurd','Printer gaf geen eindstatus. Controleer de uitvoer.',cid)
 states={3:'Wacht',4:'Vastgehouden',5:'Verwerken',6:'Gestopt',7:'Geannuleerd',8:'Mislukt',9:'Voltooid'}
+history_fields=['job-name','job-state','job-state-message','job-printer-uri',
+                'time-at-creation','job-originating-user-name','job-originating-host-name',
+                'job-impressions-completed','job-media-sheets-completed','job-k-octets']
+
+def archive_jobs(jobs):
+    """Snapshot terminal IPP records. This table is never read by the dispatcher."""
+    with db() as d:
+        local=list(d.execute("SELECT id,token,name,cid,created FROM jobs"))
+        tickets={'CL-'+r['token']:r for r in local}
+        ids={r['cid']:r for r in local if r['cid']}
+        records=[]
+        for cid,j in jobs.items():
+            state=j.get('job-state')
+            if state not in (7,8,9) or not str(j.get('job-printer-uri','')).endswith('/'+printer):
+                continue
+            created=int(j.get('time-at-creation') or 0)
+            title=j.get('job-name') or ''
+            match=tickets.get(title)
+            if match is None and not title and cid in ids and created>=ids[cid]['created']-60:
+                match=ids[cid]
+            source='CUPSLink' if match or re.fullmatch('CL-[0-9a-f]{32}',title) else 'CUPS'
+            name=match['name'] if match else ('Document' if source=='CUPSLink' else title or 'Privé')
+            meta=dict(name=name,state=states[state],source=source,
+                      user=j.get('job-originating-user-name') or '',
+                      host=j.get('job-originating-host-name') or '',
+                      pages=j.get('job-impressions-completed'),sheets=j.get('job-media-sheets-completed'),
+                      kib=j.get('job-k-octets'),detail=j.get('job-state-message') or '')
+            records.append((printer,cid,created,match['id'] if match else None,json.dumps(meta),now()))
+        d.executemany("""INSERT INTO cups_archive VALUES(?,?,?,?,?,?)
+            ON CONFLICT(queue,cid,created) DO UPDATE SET
+            local_id=excluded.local_id, payload=excluded.payload
+            WHERE cups_archive.local_id IS NULL AND excluded.local_id IS NOT NULL""",records)
+        return len(records)
+
+def archived(d):
+    rows=d.execute("""SELECT a.* FROM cups_archive a LEFT JOIN jobs j ON j.id=a.local_id
+                      WHERE a.queue=? AND j.id IS NULL ORDER BY a.created DESC""",(printer,))
+    return [dict(id=r['cid'],created=r['created'],**json.loads(r['payload'])) for r in rows]
+
 def cycle(c,p,jobs,connected,look=None):
     global remote
-    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-printer-uri','').endswith('/'+printer) and not str(v.get('job-name','')).startswith('CL-')][:200]
+    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and v.get('job-printer-uri','').endswith('/'+printer) and not str(v.get('job-name','')).startswith('CL-')][:200]
     with db() as d:
         r=d.execute("SELECT * FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1").fetchone()
         if r:
@@ -242,7 +284,13 @@ def worker():
             if n%10==1: status['printers']=printers(c)
             p=c.getPrinterAttributes(printer)
             status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
-            jobs=c.getJobs(which_jobs='all',requested_attributes=['job-name','job-state','job-state-message','job-printer-uri','time-at-creation'])
+            jobs=c.getJobs(which_jobs='all',requested_attributes=history_fields)
+            if n%6==1:
+                try:
+                    status['archiveCount']=archive_jobs(jobs)
+                    status['archiveError']=''
+                except Exception as exc:
+                    status['archiveError']=str(exc)
             status['stuck']=stuck(p,jobs)
             cycle(c,p,jobs,power,inspect(p,jobs,power))
         except Exception as e:
@@ -299,7 +347,7 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+        return dict(archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):

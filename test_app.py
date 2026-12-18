@@ -29,6 +29,7 @@ class TestQueue(unittest.TestCase):
     def setUp(self):
         with app.db() as d:
             d.execute('DELETE FROM jobs')
+            d.execute('DELETE FROM cups_archive')
             d.execute('DELETE FROM settings')
         app.password('example-only-123')
         self.client=TestClient(app.app)
@@ -45,6 +46,29 @@ class TestQueue(unittest.TestCase):
     def act(self,a,i=None,opts={}):
         return self.client.post('/action',json=dict(a=a,id=i,opts=opts))
     def rows(self): return self.client.get('/state').json()['jobs']
+    def test_merge_history(self):
+        i=self.upload()
+        self.act('send',i)
+        app.cycle(self.c,self.p,{},True)
+        entries={k:{'job-name':'zelfde naam','time-at-creation':100+k,
+                    'job-printer-uri':'ipp://localhost/printers/'+app.printer,
+                    'job-state':9} for k in range(1,239)}
+        entries[133]['job-name']=self.c.titles[0]
+        entries[2]['job-state']=8
+        entries[3]['job-state']=5
+        entries[4]['job-printer-uri']='ipp://localhost/printers/Other'
+        for _ in range(2): self.assertEqual(app.archive_jobs(entries),236)
+        app.archive_jobs({})
+        app.clean()
+        rows=self.client.get('/state').json()['archive']
+        self.assertEqual(len(rows),235)
+        self.assertFalse({133,3,4}&{r['id'] for r in rows})
+        self.assertEqual(next(r for r in rows if r['id']==2)['state'],'Mislukt')
+        self.assertEqual(len(self.rows()),1)
+        self.assertEqual(len(self.c.titles),1)
+        self.act('guest')
+        self.client.post('/logout',json={})
+        self.assertEqual(self.client.get('/state').json()['archive'],[])
     def test_queue(self):
         i=self.upload()
         self.assertTrue(self.client.get(f'/preview/{i}/1').content.startswith(b'\x89PNG'))
@@ -173,6 +197,29 @@ class TestQueue(unittest.TestCase):
         self.act('black',first)
         app.cycle(self.c,self.p,{},True)
         self.assertEqual(len(sent),1)
+    def test_merge_history(self):
+        i=self.upload()
+        self.act('send',i)
+        app.cycle(self.c,self.p,{},True)
+        entries={k:{'job-name':'zelfde naam','time-at-creation':100+k,
+                    'job-printer-uri':'ipp://localhost/printers/'+app.printer,
+                    'job-state':9} for k in range(1,239)}
+        entries[133]['job-name']=self.c.titles[0]
+        entries[2]['job-state']=8
+        entries[3]['job-state']=5
+        entries[4]['job-printer-uri']='ipp://localhost/printers/Other'
+        for _ in range(2): self.assertEqual(app.archive_jobs(entries),236)
+        app.archive_jobs({})
+        app.clean()
+        rows=self.client.get('/state').json()['archive']
+        self.assertEqual(len(rows),235)
+        self.assertFalse({133,3,4}&{r['id'] for r in rows})
+        self.assertEqual(next(r for r in rows if r['id']==2)['state'],'Mislukt')
+        self.assertEqual(len(self.rows()),1)
+        self.assertEqual(len(self.c.titles),1)
+        self.act('guest')
+        self.client.post('/logout',json={})
+        self.assertEqual(self.client.get('/state').json()['archive'],[])
     def test_queue_defaults(self):
         import tempfile,admin
         with tempfile.TemporaryDirectory() as tmp:

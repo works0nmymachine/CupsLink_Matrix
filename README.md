@@ -1,6 +1,14 @@
-# CUPSLink 0.1.10
+# CUPSLink 0.1.11
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
+
+## Bestaande installatie bijwerken vanaf 0.1.10
+
+Voer in de projectmap `git pull --ff-only` en daarna `sudo bash update-history.sh` uit als de wachtrij rustig is. Het script stopt alleen CUPSLink, bewaart de appbestanden en de lokale gegevens in een afgeschermde map onder /var/backups en controleert de zichtbare afgesloten nummers van de geselecteerde printer. De back-up bevat vertrouwelijke documenten en moet je zelf beheren.
+
+De beheerder ziet één lijst op datum. De nieuwe tabel cups_archive bewaart beschikbare metadata van afgesloten CUPS-taken, ook na opschoning bij CUPS. De sleutel bestaat uit wachtrij, CUPS-nummer en aanmaaktijd. Een lokaal ticket heeft voorrang. De originele lokale status en herdrukknop blijven behouden. De synchronisatie draait ongeveer iedere 30 seconden. Bestaande CUPS-privacyregels blijven gelden. Niet meer beschikbare documenten en afgeschermde velden kunnen ontbreken. Er worden geen spoolbestanden geïmporteerd. De metadata in cups_archive blijven voor onbepaalde tijd bewaard, ook als een lokaal document verloopt.
+
+Controleer de aantallen, de laatste opdrachten en een testafdruk. Alleen als je de standaard webpagina op poort 631 wilt uitschakelen, gebruik daarna `sudo cupsctl WebInterface=No`. Herstel met `sudo cupsctl WebInterface=Yes`. Laat cupsd en de IPP-poort beschikbaar.
 
 ## Installatie
 
@@ -23,7 +31,7 @@ Standaard is aanmelden verplicht. Gastmodus geeft alle bereikbare gasten toegang
 3. Schakel de Epson in. CUPSLink controleert USB en CUPS elke vijf seconden en stuurt één taak tegelijk door zodra CUPS gereed is. Controleer op papier dat de pagina precies één keer verschijnt.
 4. Bij Controle blokkeert doorsturen. Kijk eerst in CUPS en bij de printer. Bij herkenning van het unieke ticket koppelt de app de opdracht automatisch. Sluit de controle alleen af als je weet wat er is gebeurd. Opnieuw maakt een nieuw concept.
 
-CUPSLink vraagt de printerstatus en inktniveaus op met escputil, alleen als CUPS niets verstuurt. Dat gebeurt 40 seconden na het aanzetten (maximaal drie pogingen) en één keer na elke CUPSLink-opdracht, niet in een lus: de Epson stopt na een paar uitlezingen met antwoorden. Geeft hij geen antwoord, dan laat CUPSLink hem met rust tot hij uit en weer aan is gezet. De dienst zit daarvoor in de groep lp. Bij een melding zoals een lege cartridge of papier op verschijnt een waarschuwing en wachten nieuwe opdrachten. Voltooid betekent dat CUPS klaar is en de printer daarna geen fout meldt. Niet geprint betekent dat de printer na verzending een fout meldt. Zo'n opdracht kan na herstel alsnog uit de printer komen. Verstuurd betekent dat de printer geen eindstatus gaf. Met de knop Niet geprint corrigeer je een opdracht zelf. De uitvoer op papier wordt niet gemeten. CUPS kan zelf een fout opnieuw proberen. Rechtstreeks via IPP verzonden taken gebruiken de bestaande CUPS-wachtrij en vallen buiten de lokale uitstelregeling. De app toont tot 200 zichtbare externe opdrachten. Een taak die de server nooit bereikt is alleen op het verzendende apparaat te onderzoeken.
+CUPSLink vraagt de printerstatus en inktniveaus op met escputil, alleen als CUPS niets verstuurt. Dat gebeurt 40 seconden na het aanzetten (maximaal drie pogingen) en één keer na elke CUPSLink-opdracht, niet in een lus: de Epson stopt na een paar uitlezingen met antwoorden. Geeft hij geen antwoord, dan laat CUPSLink hem met rust tot hij uit en weer aan is gezet. De dienst zit daarvoor in de groep lp. Bij een melding zoals een lege cartridge of papier op verschijnt een waarschuwing en wachten nieuwe opdrachten. Voltooid betekent dat CUPS klaar is en de printer daarna geen fout meldt. Niet geprint betekent dat de printer na verzending een fout meldt. Zo'n opdracht kan na herstel alsnog uit de printer komen. Verstuurd betekent dat de printer geen eindstatus gaf. Met de knop Niet geprint corrigeer je een opdracht zelf. De uitvoer op papier wordt niet gemeten. CUPS kan zelf een fout opnieuw proberen. Rechtstreeks via IPP verzonden taken gebruiken de bestaande CUPS-wachtrij en vallen buiten de lokale uitstelregeling. Via Historie ziet de beheerder ook de gearchiveerde CUPS-opdrachten. Een taak die de server nooit bereikt is alleen op het verzendende apparaat te onderzoeken.
 
 ## Bestanden en beheer
 
