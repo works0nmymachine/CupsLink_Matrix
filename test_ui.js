@@ -27,7 +27,7 @@ guide(h,path){
  const labels=['Windows 11 en 10','macOS','Fedora','Ubuntu','Debian','Linux Mint','Arch Linux','openSUSE']
  const positions=labels.map(x=>h.indexOf('<summary>'+x))
  assert(positions.every((p,i)=>p>=0&&(!i||p>positions[i-1])))
- assert(h.includes('http://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/printers/Epson'))
+ assert(h.includes('http://192.168.10.1:631/printers/Epson'));assert(h.includes('ipp://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/printers/Epson'))
  const fedora=h.slice(positions[2],positions[3])
  assert(fedora.includes('Use IPP Everywhere™')&&fedora.includes('XP-340')&&fedora.includes('Save'))
  assert(fedora.includes('IPP Everywhere werkt niet?')&&fedora.includes('-m everywhere'))
@@ -54,7 +54,7 @@ checkHistory(h){
  assert(h.includes('Alle bekijken'))
 },checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(!h.includes('Archief-'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){if(i===0||i===6)assert(h.includes('Inkt opnieuw uitlezen'));assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
 async function testNames(){
- const fields={modal:{showModal(){},close(){}},networkName:{value:'Home'},printerLabel:{value:'Werkkamer'},saveNames:{isConnected:true},printerError:{},networkPreview:{}}
+ const fields={modal:{showModal(){},close(){}},networkName:{value:'EPSON'},aliasName:{value:'Home'},sameName:{checked:true},printerLabel:{value:'Werkkamer'},saveNames:{isConnected:true},printerError:{},networkPreview:{}}
  const requests=[]
  const code=script.split('refresh();setInterval')[0]+
  `S={address:"192.168.10.1"};api=submit;refresh=async()=>{};toast=()=>{};editNames({name:"Epson",info:"EPSON",location:"Boven",shared:true})`
@@ -62,12 +62,19 @@ async function testNames(){
  assert.equal(fields.networkPreview.textContent,'ipp://192.168.10.1:631/classes/Home')
  await fields.saveNames.onclick()
  assert.equal(requests[0].label,'Werkkamer')
- assert.equal(requests[0].location,'Boven')
- assert.equal(requests[0].shared,true)
+ assert.equal(requests[0].linked,true)
+ assert.equal(fields.networkName.disabled,true)
  assert.equal(requests[1].alias,'Home')
- fields.networkName.value='ongeldige naam'
+ fields.sameName.checked=false;fields.sameName.onchange()
+ fields.networkName.value='Epson thuis';fields.networkName.oninput()
+ fields.aliasName.value=''
  await fields.saveNames.onclick()
- assert.equal(requests.length,2)
+ assert.equal(requests[2].local,'Werkkamer')
+ assert.equal(requests[2].label,'Epson thuis')
+ assert.equal(requests[2].linked,false)
+ fields.aliasName.value='ongeldige naam'
+ await fields.saveNames.onclick()
+ assert.equal(requests.length,3)
  console.log('Naam wijzigen OK')
 }
 testNames().catch(err=>{console.error(err);process.exitCode=1})
@@ -113,7 +120,21 @@ assert(!main.innerHTML.includes('value="Home"'))
 queueFilter='Laser';render()
 assert(main.innerHTML.includes('Andere printers · 1 actief')&&!main.innerHTML.includes('Test Page'))`,{...sandbox,assert})
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
-`for(const [state,tone] of Object.entries({Geannuleerd:'cancelled',Voltooid:'done','Niet geprint':'failed',Mislukt:'failed',Controle:'paused',Verwerken:'running',Verstuurd:'sent',Wacht:'waiting'})){
+`S={status:{printers:[]}};for(const [state,tone] of Object.entries({Geannuleerd:'cancelled',Voltooid:'done','Niet geprint':'failed',Mislukt:'failed',Controle:'paused',Verwerken:'running',Verstuurd:'sent',Wacht:'waiting'})){
  assert(jobTag(state).includes('jobState '+tone+'">'+state+'<'))
  assert(remoteRow({id:42,state}).includes('jobState '+tone))
 }`,{...sandbox,assert})
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`const device={name:'Q',info:'Bureau',network:'Epson thuis',alias:'ThuisAlias',aliasActive:true,shared:true,state:'Gereed'}
+S={admin:true,printer:'Q',epson:'Q',jobs:[],archive:[],events:[],remote:[],status:{serverDefault:null,printers:[device],usb:'on',ready:true,cups:true,avahi:true,space:8000}}
+go(6)
+assert(main.innerHTML.includes('Netwerknaam · Epson thuis'))
+assert(!main.innerHTML.includes('Netwerknaam · ThuisAlias'))
+assert(main.innerHTML.includes('Ook standaard op server'))
+S.status.serverDefault='Q';render()
+assert(main.innerHTML.includes('★ CUPSLink en CUPS'))
+assert(!main.innerHTML.includes('Ook standaard op server'))
+printerForm(device,'edit')
+assert(modal.innerHTML.includes('value="Epson thuis"'))
+assert(typeof copyField==='function')
+`,{...sandbox,assert})

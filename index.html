@@ -179,7 +179,7 @@ async function action(a,id,more={}){
  if(['testpage','cancel','release','stop','fix','enable','avahi','guest','failed','cups','black'].includes(a)&&!confirm(({testpage:'Testpagina printen? Hij gaat direct naar CUPS met de standaardinstellingen van deze printer. Met een lege cartridge print de Epson niets.',guest:'Gasttoegang wijzigen? Gasten op je netwerk kunnen alle documenten bekijken, printen en de lokale wachtrij wijzigen.',fix:'Losse slotregel verwijderen na back-up en controle?',failed:'Deze opdracht als niet geprint markeren?',release:'Heb je CUPS en de uitvoer gecontroleerd? Dit sluit de controle af zonder herdruk.',black:'Deze opdracht in zwart-wit op gewoon papier printen? Kies eerst op het scherm van de Epson om met zwart door te gaan (bijvoorbeeld Later herinneren, dan OK). Weigert de printer, dan loopt de opdracht vast. Epson staat dit maar tijdelijk toe.',cups:'CUPS herstarten? Een lopende afdruk kan afbreken of opnieuw beginnen.',avahi:'Avahi op de server herstarten?',enable:'De Epson-wachtrij in CUPS hervatten?'})[a]||'Opdracht annuleren?'))return
  try{let v=await api('action',{a,id,...more});await refresh()
  if(typeof v==='string'){modal.innerHTML='<h2>Serveruitvoer</h2><pre>'+esc(v)+'</pre>'+'<div class="tools">'+btn('Kopiëren',"copyText(modal.querySelector('pre').textContent)",'primary')+btn('Sluiten','modal.close()')+'</div>';modal.showModal()}
- if(a==='queue'){printChoice='';render()}if(a==='copy'){go(1);edit(v)}
+ if(a==='queue'){printChoice='';render();toast('Standaardprinter bevestigd door CUPS')}if(a==='copy'){go(1);edit(v)}
  }catch(e){toast(e.message)}
 }
 async function copyText(t){let label='Gekopieerd';try{await navigator.clipboard.writeText(t)}catch{label='Kopiëren mislukt'}if(modal.open)modal.querySelector('.tools button').textContent=label;else toast(label)}
@@ -188,7 +188,7 @@ const jobBtn=(t,a,i)=>btn(t,"action('"+a+"',"+i+")")
 let printChoice='',queueFilter=''
 function queueLabel(q){
  const p=S.status.printers?.find(x=>x.name===q)
- return p?.info&&p.info!==q?p.info+' · '+q:q||'Onbekend'
+ return p?.info||q||'Onbekend'
 }
 function physicalQueue(q){
  return S.status.printers?.find(x=>x.aliasActive&&x.alias===q)?.name||q
@@ -214,7 +214,7 @@ function job(j){
  if(finished.includes(s)&&j.available)b+=jobBtn('Opnieuw','copy',i)
  if(j.available&&!draft)b+=btn('PDF',"window.open('/pdf/"+i+"','_blank','noopener')")
  let label=s==='Wacht'&&printProblem(j.queue)?'Wacht op printer':s
- return row(esc(j.name),esc(j.queue)+' · CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),jobTag(label)+'<div class="tools">'+b+'</div>')
+ return row(esc(j.name),esc(queueLabel(physicalQueue(j.queue)))+' · CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),jobTag(label)+'<div class="tools">'+b+'</div>')
 }
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 const openPanels=new Set()
@@ -225,9 +225,9 @@ function clientAddress(x,short=true){
  return {server,path,uri:'ipp://'+server+':631'+path}
 }
 function connectLaptop(x){
- const {server,path,uri}=clientAddress(x)
+ const {server,path,uri}=clientAddress(x,false)
  const original=clientAddress(x,false).uri
- const local=(x.aliasActive?x.alias:x.name).replace(/[^a-zA-Z0-9_-]/g,'_')
+ const local=x.name.replace(/[^a-zA-Z0-9_-]/g,'_')
  const command="sudo lpadmin -p "+local+" -E -v '"+original+"' -m everywhere"
  const copy=(title,value)=>'<div class="row"><div class="grow"><small>'+title+'</small><code>'+esc(value)+'</code></div>'+btn('Kopiëren','copyField(this)')+'</div>'
  const windows=uri.replace(/^ipp:/,'http:')
@@ -255,7 +255,7 @@ function connectLaptop(x){
  '<p><b>Alternatief via de terminal</b></p><small>Controleer eerst met lpstat -v of de lokale naam vrij is. Gebruik de volgende opdracht alleen op de laptop.</small>'+copy('Printer toevoegen',command)+
  '<details><summary>Ontbreekt CUPS of draait de service niet?</summary>'+copy('CUPS installeren',install)+copy('CUPS starten','sudo systemctl enable --now cups.service')+'</details>')).join('')
  modal.innerHTML='<div class="bar"><h2 class="grow">Laptop verbinden</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
- '<b>'+esc(x.info||x.name)+'</b>'+
+ '<b>'+esc(x.network||x.info||x.name)+'</b>'+
  (!x.shared?'<p class="tag warn">Delen staat uit. Kies Configureren → Delen via CUPS.</p>':'')+
  '<small>Verbind je laptop met het lokale netwerk van de printserver. Kies hieronder je besturingssysteem.</small>'+
  panel('Windows 11 en 10',steps([
@@ -265,47 +265,54 @@ function connectLaptop(x){
   'Open de printereigenschappen en druk een testpagina af.'
  ])+copy('Windows-adres voor de wizard',windows)+'<small>Gebruik dit adres in de printerwizard. De CUPS-webpagina mag uitgeschakeld zijn.</small>')+
  panel('macOS',steps(['Systeeminstellingen → Printers en scanners → Voeg printer, scanner of fax toe → IP.','Kies Internet Printing Protocol (IPP). Vul de velden hieronder in en kies Voeg toe.'])+
- copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name))+
+ copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.network||x.info||x.name))+
  '<h2>Linux</h2>'+linux+
  '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Open Beheer → Printers → Netwerkdetectie om de aankondiging op de server te controleren. Vermijd gastwifi. Gebruik een handmatig adres als de printer niet verschijnt. De server moet bereikbaar zijn op poort 631.</p>'+
  copy('Windows · controleer in PowerShell','Test-NetConnection '+server+' -Port 631')+
  copy('macOS en Linux · controleer in Terminal','lpstat -h '+server+':631 -p '+x.name.replace(/[^A-Za-z0-9_.-]/g,'_'))+
- (x.aliasActive?copy('Oorspronkelijk Windows-adres',original.replace(/^ipp:/,'http:'))+copy('Oorspronkelijk IPP-adres',original):'')+'</details></div>'
+ (x.aliasActive?copy('Extra alias · CUPS-groep',clientAddress(x).uri):'')+'</details></div>'
  modal.showModal()
 }
 function editNames(x){
  const old=x.alias||'',original=clientAddress(x,false).uri
- const existing=x.info||x.name
+ const existing=x.info||x.name,network=x.network||existing
  modal.innerHTML='<div class="bar"><h2 class="grow">Naam wijzigen</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
- '<label>Printernaam<input id="printerLabel" maxlength="100" value="'+esc(existing)+'"></label><small>Zichtbaar op Overzicht, op de printerkaart en bij de printerkeuze. Het printadres blijft gelijk.</small>'+
- '<label>Netwerknaam (optioneel)<input id="networkName" maxlength="63" placeholder="'+esc(x.name)+'" value="'+esc(old)+'"></label>'+
- '<small>'+(x.shared?'Begin met een letter. Gebruik letters, cijfers, - of _. Gebruik voor IPP Everywhere het vaste adres met /printers/. Deze naam staat in het extra adres /classes/naam en kan bij netwerkdetectie verschijnen. Als je hem wijzigt of wist, moet je apparaten met dat adres opnieuw instellen.':'Schakel eerst delen in via Configureren om een netwerknaam toe te voegen.')+'</small>'+
- '<label>Adres voor je laptop</label><code id="networkPreview" style="overflow-wrap:anywhere"></code>'+
- '<b>Wachtrij in CUPS (vast)</b><code style="overflow-wrap:anywhere">'+esc(original)+'</code>'+
- '<small>Je ziet '+esc(x.name)+' in het oorspronkelijke adres, bij de printerkeuze en in de historie. Dit adres blijft werken als je een netwerknaam toevoegt.</small>'+
- '<b>Lokale naam op je laptop</b><small>Die zie je in het afdrukvenster. Je kunt op elk apparaat een eigen naam kiezen. De server en andere apparaten blijven gelijk.</small>'+
- '<div id="printerError" role="alert"></div><div class="tools"><button id="saveNames" class="primary">Opslaan</button>'+btn('Annuleren','modal.close()')+'</div></div>'
- const input=$('networkName'),label=$('printerLabel'),save=$('saveNames'),note=$('printerError'),preview=$('networkPreview')
+ '<label>Printernaam · CUPSLink<input id="printerLabel" maxlength="100" value="'+esc(existing)+'"></label>'+
+ '<label class="tick"><input id="sameName" type="checkbox" '+(x.linked===false?'':'checked')+'> Dezelfde naam gebruiken op het netwerk</label>'+
+ '<label>Netwerknaam · CUPS op poort 631<input id="networkName" maxlength="100" value="'+esc(network)+'"></label>'+
+ '<small>'+(x.shared?'Bij automatisch zoeken kan de servernaam achter deze naam staan, bijvoorbeeld @ matrix. Een al geïnstalleerde printer kan zijn lokale naam behouden.':'Delen staat uit. Zet het aan via Configureren voor netwerkdetectie.')+' Controleer de actuele aankondiging via Netwerkdetectie.</small>'+
+ '<details><summary>Geavanceerd · netwerkalias en wachtrij</summary><div class="wizard">'+
+ '<label>Extra alias (optioneel)<input id="aliasName" maxlength="63" value="'+esc(old)+'"></label>'+
+ '<small>Een alias maakt een extra CUPS-groep die als tweede printer kan verschijnen. Begin met een letter en gebruik letters, cijfers, - of _. Bij wijzigen of wissen vervalt het oude korte adres.</small>'+
+ '<code id="networkPreview" style="overflow-wrap:anywhere"></code>'+
+ '<b>Vast IPP-adres · technische wachtrij</b><code style="overflow-wrap:anywhere">'+esc(original)+'</code>'+
+ '<small>Gebruik dit adres voor IPP Everywhere. De wachtrijnaam en historie blijven behouden.</small></div></details>'+
+ '<div id="printerError" role="alert"></div><div class="tools"><button id="saveNames" class="primary">Opslaan en controleren</button>'+btn('Annuleren','modal.close()')+'</div></div>'
+ const input=$('aliasName'),label=$('printerLabel'),save=$('saveNames'),note=$('printerError'),preview=$('networkPreview')
+ const link=$('sameName'),net=$('networkName')
+ let custom=network
+ label.oninput=()=>{if(link.checked)net.value=label.value}
+ net.oninput=()=>{custom=net.value}
+ link.onchange=()=>{net.disabled=link.checked;net.value=link.checked?label.value:custom}
+ link.onchange()
  input.disabled=!x.shared&&!old
- input.oninput=()=>{const v=input.value.trim();preview.textContent=v?clientAddress({...x,alias:v,aliasActive:true}).uri:original}
+ input.oninput=()=>{const v=input.value.trim();preview.textContent=v?clientAddress({...x,alias:v,aliasActive:true}).uri:''}
  input.oninput()
- let savedLabel=existing
+ let saved=false
  save.onclick=async()=>{
-  const alias=input.value.trim(),name=label.value.trim()
-  if(!name){note.textContent='Vul een printernaam in.';return}
-  if(alias&&!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(alias)){note.textContent='Controleer de netwerknaam. Spaties zijn niet toegestaan.';return}
-  if(old&&old!==alias&&!confirm('Het korte adres voor '+old+' vervalt. Pas dit aan op laptops die het gebruiken. Doorgaan?'))return
-  save.disabled=true;note.textContent=''
+  const alias=input.value.trim(),local=label.value.trim(),remoteName=link.checked?local:net.value.trim()
+  if(!local||!remoteName){note.textContent='Vul beide namen in of kies dezelfde naam.';return}
+  if(alias&&!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(alias)){note.textContent='Controleer de alias onder Geavanceerd. Spaties zijn niet toegestaan.';return}
+  if(old&&old!==alias&&!confirm('Het korte adres voor '+old+' vervalt. Pas dit aan op apparaten die het gebruiken. Doorgaan?'))return
+  save.disabled=true;note.textContent='CUPS controleren…';saved=false
   try{
-   if(name!==savedLabel){
-    await api('printers',{op:'edit',name:x.name,label:name,location:x.location||'',shared:!!x.shared})
-    savedLabel=name
-   }
-   if(alias!==old||alias&&!x.aliasActive)await api('printers',{op:'alias',name:x.name,previous:old,alias})
+   await api('printers',{op:'names',name:x.name,label:remoteName,local,linked:link.checked})
+   saved=true
+   if(alias!==old)await api('printers',{op:'alias',name:x.name,previous:old,alias})
    if(save.isConnected)modal.close()
-   await refresh();toast('Namen opgeslagen')
+   await refresh();toast('Namen opgeslagen · netwerknaam bevestigd door CUPS')
   }catch(e){
-   note.textContent=(savedLabel!==existing?'Printernaam opgeslagen. Netwerknaam niet gewijzigd. ':'')+e.message
+   note.textContent=(saved?'Namen opgeslagen. Controleer de alias. ':'')+e.message
    save.disabled=false
    await refresh()
   }
@@ -324,39 +331,41 @@ function printerCards(p){
  if(!list.length)return html+card('Geen printers zichtbaar',row('Controleer CUPS','Bekijk Diagnose of voeg een printer toe.'))
  return html+list.map(x=>{
   const id=p.printers.indexOf(x),base=x.name===S.printer,eps=x.name===S.epson,cmd=(t,a)=>btn(t,"printerAction("+id+",'"+a+"')")
-  const star=base?tag('★ Standaard','blue'):S.admin?cmd('☆ Als standaard','queue'):''
+  const synced=base&&p.serverDefault===x.name
+  const star=synced?tag('★ CUPSLink en CUPS','blue'):(base?tag('★ CUPSLink','blue'):p.serverDefault===x.name?tag('★ CUPS','blue'):'')+(S.admin?cmd(base?'Ook standaard op server':'☆ Standaard voor beide','queue'):'')
   const problem=printProblem(x.name)
   const state=tag('CUPS · '+(x.state||'Onbekend'),x.state==='Gereed'?'':'warn')
   const usb=eps?tag(p.usb?'USB verbonden':'USB afwezig',p.usb?'':'warn'):''
-  const title=esc(x.info||x.name)+'<small style="font-weight:400;overflow-wrap:anywhere">Netwerknaam · '+esc(x.alias||x.name)+(x.alias&&!x.aliasActive?' (niet actief)':'')+'</small>'
+  const title=esc(x.info||x.name)+'<small style="font-weight:400;overflow-wrap:anywhere">Netwerknaam · '+esc(x.network||x.info||x.name)+(x.shared?'':' (delen uit)')+'</small>'
   const details='<details class="diagnose" '+(openPanels.has(x.name)?'open':'')+' ontoggle="togglePanel(this.dataset.q,this.open)" data-q="'+esc(x.name)+'"><summary>Diagnose en geavanceerde instellingen</summary>'+
-    row('Wachtrij',esc(x.name)+' · Vaste naam in het oorspronkelijke IPP-adres en de historie. Een korte netwerknaam geeft een extra adres.')+row('Technische status',esc([x.state,eps&&p.usb?'USB verbonden':'',x.shared?'Gedeeld':'Lokaal',x.location].filter(Boolean).join(' · ')))+row('Driver',esc(x.model||'Onbekend'))+row('Server → printer',esc(x.uri||'Onbekend'))+
+    (x.alias?row('Extra netwerkalias',esc(x.alias)+(x.aliasActive?' · Kan als tweede printer verschijnen.':' · Niet actief')):'')+
+    row('Technische wachtrij',esc(x.name)+' · Vast onderdeel van het IPP-adres.')+row('Technische status',esc([x.state,eps&&p.usb?'USB verbonden':'',x.shared?'Gedeeld':'Lokaal',x.location].filter(Boolean).join(' · ')))+row('Driver',esc(x.model||'Onbekend'))+row('Server → printer',esc(x.uri||'Onbekend'))+
     (eps?row('USB-slaap',!p.usb?'Controleer de kabel en zet de Epson aan.':p.usb==='on'?'Uitgeschakeld':'Toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'Slaap toestaan':'Slaap uitschakelen',p.usb==='on'?'sleep-on':'sleep-off',0):''):'')+
     row('Geen afdruk?','Controleer papier, inkt en het scherm van de printer. Kijk bij Wachtrij of de taak nog actief is voordat je opnieuw print.',btn('Wachtrij','printerAction('+id+',&quot;jobs&quot;)'))+
     (eps?row('Inkt uitlezen lukt niet?','Wacht tot de Epson klaar is en kies Inkt opnieuw uitlezen. Blijft de melding staan? Controleer of er geen taak loopt, zet de printer uit en aan en wacht 40 seconden. Bekijk daarna de USB-meldingen in Diagnose.'):'')+
     (S.admin?row('Wachtrij verwijderen','De opgeslagen historie blijft behouden.',cmd('Verwijderen','remove')):'')+'</details>'
   return card(title,(problem?alertBox(x.name):'<div class="row">'+state+usb+tag(x.shared?'Gedeeld':'Lokaal','blue')+esc(x.location)+'</div>')+
-    (x.aliasActive?row('Extra netwerkvermelding',esc(x.alias)+' verwijst naar deze printer. Apparaten kunnen beide namen tonen. Gebruik bij het toevoegen de vermelding met het printericoon.'):'')+
-    row('Laptop → printserver',x.shared?esc(clientAddress(x,false).uri):'Delen staat uit',cmd('Laptop verbinden','connect'))+
+    (base&&!synced?row('Standaardprinter','CUPSLink en CUPS · '+(p.serverDefault===undefined?'Serverstandaard nog niet gecontroleerd.':p.serverDefault?'Op de server is '+esc(p.serverDefault)+' ingesteld.':'Op de server is geen standaard ingesteld.')):'')+
+    row('Laptop → printserver',x.shared?esc(x.network||x.info||x.name):'Delen staat uit',cmd('Laptop verbinden','connect'))+
     (S.admin?row('Automatisch vindbaar',!x.shared?'Delen staat uit':p.avahi?'Controleer de aankondiging op het lokale netwerk.':'Avahi is niet actief',cmd('Netwerkdetectie','broadcast')):'')+
     (eps?inkControl(p)+inkLevels(p):'')+
-    row('Afdrukinstellingen',eps?summary():'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
+    row('Afdrukinstellingen',eps?'CUPSLink en CUPS · '+summary()+' · Schaal alleen in CUPSLink':'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
     '<div class="row"><div class="tools">'+(S.admin?cmd('Testpagina','testpage')+cmd('Configureren','edit'):'')+cmd('Historie','history')+btn('Diagnose','go(4)')+'</div></div>'+details,'<div class="tools">'+star+(S.admin?cmd('Naam wijzigen','names'):'')+'</div>')
  }).join('')
 }
 function broadcastView(x,d){
  const seen=d.announcements
  const result=!d.active?'Avahi draait niet':seen===null?'Meting mislukt':seen.length?'Aankondiging op de server gevonden':'Geen lokale aankondiging gevonden'
- return '<b>'+esc(x.info||x.name)+'</b>'+
+ return '<b>'+esc(x.network||x.info||x.name)+'</b>'+
  '<div role="status">'+tag(result,seen?.length?'':'warn')+
  (seen||[]).map(r=>'<p><b>'+esc(r.label)+'</b><br><code>'+esc(r.uri)+'</code></p>').join('')+'</div>'+
  '<small>De controle kijkt op de server. Test onderaan of je laptop de melding ook ontvangt. De USB-printer mag uitstaan.</small>'+
  '<div class="tools"><button id="scanBroadcast" class="primary">Opnieuw controleren</button></div>'+
  '<b>Deze printer · '+(d.shared?'gedeeld':'niet gedeeld')+'</b>'+
- '<small>Via Configureren wijzig je het delen, de printernaam en de locatie. De naam bij netwerkdetectie kan een servernaam bevatten. Delen uitzetten stopt ook rechtstreeks printen vanaf andere apparaten.</small>'+
+ '<small>Via Configureren wijzig je het delen, de netwerknaam en de locatie. De naam bij netwerkdetectie kan een servernaam bevatten. Delen uitzetten stopt ook rechtstreeks printen vanaf andere apparaten.</small>'+
  '<div><button id="broadcastPrinter">Configureren</button></div>'+
  '<b>Hele printserver · automatische detectie '+(d.enabled?'aan':'uit')+'</b>'+
- '<small>DNS-SD maakt alle gedeelde printers en gedeelde groepen zichtbaar op het lokale netwerk. Ook een korte netwerknaam kan apart verschijnen. Controleer welke apparaten toegang hebben.</small>'+
+ '<small>DNS-SD maakt alle gedeelde printers en gedeelde groepen zichtbaar op het lokale netwerk. Ook een netwerkalias kan apart verschijnen. Controleer welke apparaten toegang hebben.</small>'+
  '<small>Gedeelde printers · '+esc(d.queues.join(', ')||'geen')+'<br>Avahi · '+(d.active?'actief':d.installed?'inactief':'ontbreekt')+' · Browsing · '+(d.browsing?'aan':'uit')+' · Protocol · '+esc(d.protocols)+'</small>'+
  '<div class="tools"><button id="toggleBroadcast">'+(d.enabled?'Aankondigen uitzetten':'Aankondigen aanzetten')+'</button>'+
  (!d.active&&d.installed?'<button id="startBroadcast">Avahi starten en automatisch opstarten</button>':'')+'</div>'+
@@ -399,6 +408,7 @@ function printerAction(i,a){
  const x=S.status.printers[i]
  if(a==='broadcast'){broadcastDialog(x);return}
  if(a==='names'){editNames(x);return}
+ if(a==='queue'&&!confirm('Deze printer als standaard instellen voor CUPSLink en de CUPS-server? Bestaande apparaten behouden hun eigen keuze.'))return
  if(a==='connect'){connectLaptop(x);return}
  if(a==='history'||a==='jobs'){go(a==='jobs'?2:3);queueFilter=x.name;render();return}
  if(a==='edit'||a==='remove'){printerForm(x,a);return}
@@ -424,9 +434,9 @@ function printerForm(x={},op='add'){
  '<label>IP-adres, hostnaam of IPP-adres<input id="uri" maxlength="512" placeholder="printer.local of ipp://printer.local/ipp/print" oninput="addressChanged()"></label><div class="tools">'+btn('Verbinding testen','verifyDevice()')+'<span id="verified" role="status"></span></div>'+
  field('queueName','Wachtrijnaam','','placeholder="Bijvoorbeeld Kantoor"')+
  '<label>Driver zoeken<input id="modelSearch" placeholder="Merk of model" oninput="filterModels()"></label><label>Driver<select id="model"></select></label><small id="driverNote"></small>':
- '<p>Wachtrij <b>'+esc(x.name)+'</b> · de technische naam blijft gelijk.</p>')+
- field('labelName','Printernaam (weergavenaam)',x.info)+field('location','Locatie',x.location)+
- check('shared','Delen via CUPS op het netwerk',x.shared)+check('standard','Standaard voor CUPSLink',x.name===S.printer))+
+ '<small>De technische wachtrij en het IPP-adres blijven gelijk.</small>')+
+ field('labelName',add?'Printernaam · CUPSLink en netwerk':'Netwerknaam · CUPS'+(x.linked===false?'':' en CUPSLink'),x.network||x.info)+field('location','Locatie · CUPS',x.location)+
+ check('shared','Delen via CUPS op het netwerk',x.shared)+(x.name===S.printer&&S.status.serverDefault===x.name?'<small>Standaard voor CUPSLink en CUPS. Kies de ster bij een andere printer om te wisselen.</small>':check('standard','Instellen als standaard voor CUPSLink en CUPS',false)))+
  '<div id="printerError" role="alert"></div>'+(remove?'':helpPrinter())+
  '<div class="tools"><button id="savePrinter" class="primary" onclick="savePrinter()">'+(add?'Toevoegen':remove?'Verwijderen':'Opslaan')+'</button>'+btn('Annuleren','modal.close()')+'</div></div>'
  modal.showModal()
@@ -492,7 +502,7 @@ async function savePrinter(){
   data.confirm=$('confirmed').value
   if(data.confirm!==x.name)return wizardError(Error('De wachtrijnaam komt niet overeen.'))
  }else{
-  Object.assign(data,{label:$('labelName').value,location:$('location').value,standard:$('standard').checked,shared:$('shared').checked})
+  Object.assign(data,{label:$('labelName').value,location:$('location').value,standard:!!$('standard')?.checked,shared:$('shared').checked})
   if(op==='add'){
    Object.assign(data,{name:$('queueName').value.trim(),driver:$('model').value,uri:$('uri').value.trim()})
    if(!data.name||!data.driver||!data.uri)return wizardError(Error('Kies een printer, vul de wachtrijnaam in en selecteer een driver.'))
@@ -502,7 +512,7 @@ async function savePrinter(){
  try{
   await api('printers',data)
   if(w===wizard){modal.close();printChoice='';queueFilter=''}
-  await refresh();toast(op==='remove'?'Wachtrij verwijderd':'Printer opgeslagen')
+  await refresh();toast(op==='remove'?'Wachtrij verwijderd':'Printerinstellingen bevestigd door CUPS')
  }catch(e){if(w===wizard&&$('savePrinter')){$('savePrinter').disabled=false;$('savePrinter').textContent='Opnieuw proberen';wizardError(e)}}
 }
 
@@ -527,17 +537,17 @@ function render(){
   const hidden=[...incoming,...S.jobs.filter(j=>!finished.includes(j.state)&&j.state!=='Concept')].filter(j=>!visibleQueue(j)).length
   if(hidden)h+=row('Andere printers · '+hidden+' actief','Het printerfilter verbergt opdrachten.',btn('Alle printers', "queueFilter='';render()"))
  }
- const queue=card('Lokale wachtrij · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
+ const queue=card('Wachtrij CUPSLink · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
  const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>'<div class="event"><time>'+date(x.ts)+'</time><span>'+esc(x.msg)+'</span></div>').join('')||row('Nog geen gebeurtenissen',''),S.events.length?btn('Kopiëren','copyText(eventText())'):'')
  const combined=(page===0||page===3)?[...history,...(S.admin?S.archive||[]:[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)):[]
  if(page===0){
  h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+(problem?'':S.printer===S.epson?tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn'):tag(p.device,'blue'))+'<h2>'+esc(p.printers?.find(x=>x.name===S.printer)?.info||S.printer)+'</h2><p class="sub">'+(problem?'Bekijk de melding hierboven voor de afdrukstatus.':S.printer!==S.epson?esc(p.info||'CUPS-printer'):(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.')))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',problem?'Controle nodig':p.device||'—'],['CUPS-invoer',p.ready?'Open':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+(S.printer===S.epson?inkControl(p)+inkLevels(p):'')+'</section>'
  if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.error||p.config||'Avahi niet actief'),p.error||!p.config?'Bekijk de diagnose voor meer informatie':'Bij Diagnose kun je dit herstellen.',btn('Diagnose','go(4)')))
  const selected=p.printers?.findIndex(x=>x.name===S.printer)
- if(selected>=0)h+=row('Laptop verbinden',p.printers[selected].shared?esc(clientAddress(p.printers[selected],false).uri):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
+ if(selected>=0)h+=row('Laptop verbinden',p.printers[selected].shared?esc(p.printers[selected].network||p.printers[selected].info||S.printer):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
  const recent=combined.slice(0,5).map(j=>{
   const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
-  return row(esc(j.name),esc(j.queue)+' · '+esc(origin)+(j.created?' · '+date(j.created):''),jobTag(j.state))
+  return row(esc(j.name),esc(queueLabel(physicalQueue(j.queue)))+' · '+esc(origin)+(j.created?' · '+date(j.created):''),jobTag(j.state))
  }).join('')
  h+=queue+(network.length?networkCard:'')+card((S.admin?'Printhistorie':'Lokale historie')+' · '+combined.length,recent||row('Nog geen afgeronde opdrachten',''),btn('Alle bekijken','go(3)'))+events(8)
  }
@@ -555,15 +565,15 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.22','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 631 gaan.')+row('CUPSLink 0.1.23','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
 }
 function group(i){return {3:2,4:5,6:5}[i]??i}
-function matches(j){return [j.name,j.queue,j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
+function matches(j){return [j.name,j.queue,queueLabel(physicalQueue(j.queue)),j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
 function remoteRow(j){
- const info=[j.queue,(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
+ const info=[queueLabel(physicalQueue(j.queue)),(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
  return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),jobTag(j.state))
 }
 async function upload(files){
@@ -589,15 +599,15 @@ function optionsChanged(){
 function summary(){let o=S.defaults||{};return esc([sizeNames[o.PageSize],paperTypes[o.MediaType?.split('_')[0]]?.[0],paperTypes[o.MediaType?.split('_')[0]]?.[1][o.MediaType?.split('_')[1]],o.Ink==='MONO'?'Zwart-wit':'Kleur',o['fit-to-page']?'Passend maken':'Ware grootte'].filter(Boolean).join(' · '))}
 function setDefaults(){
  let fields=[['PageSize','Formaat',sizeNames],['paper','Papiersoort',Object.fromEntries(Object.entries(paperTypes).map(([k,v])=>[k,v[0]]))],['quality','Kwaliteit',{}],['Ink','Kleur',{COLOR:'Kleur',MONO:'Zwart-wit'}],['fit-to-page','Schaal',{true:'Passend maken','':'Ware grootte'}]]
- modal.innerHTML='<div class="bar"><h2 class="grow">Standaardinstellingen</h2>'+btn('Sluiten','modal.close()')+'</div><p class="sub">'+esc(S.printer)+'. Randloze formaten kunnen alleen op foto- of mat papier.</p><form id="options">'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar"><span class="grow"></span><button class="primary" onclick="saveDefaults()">Opslaan voor alle opdrachten</button></div><small id="issue"></small>'
+ modal.innerHTML='<div class="bar"><h2 class="grow">Standaardinstellingen</h2>'+btn('Sluiten','modal.close()')+'</div><p class="sub">Geldt voor nieuwe opdrachten. Apparaten kunnen hun eigen voorkeuren meesturen. Randloze formaten kunnen alleen op foto- of mat papier.</p><form id="options">'+fields.map(([k,t,values])=>'<label>'+t+'<small>'+(k==='fit-to-page'?'Alleen CUPSLink':'CUPSLink en CUPS')+'</small><select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar"><span class="grow"></span><button class="primary" onclick="saveDefaults()">Opslaan en controleren</button></div><small id="issue"></small>'
  fillQuality();setopts({...S.defaults});$('options').onchange=optionsChanged;modal.showModal()
 }
 function getopts(){let o=Object.fromEntries([...new FormData($('options'))].filter(([k,v])=>v));o.MediaType=o.paper+'_'+o.quality;delete o.paper;delete o.quality;return o}
-async function saveDefaults(){let {PageSize,MediaType,Ink,...o}=getopts(),opts={PageSize,MediaType,Ink};if(o['fit-to-page'])opts['fit-to-page']=o['fit-to-page'];try{await api('action',{a:'defaults',opts});$('issue').textContent='Opgeslagen voor CUPSLink en de CUPS-wachtrij';await refresh();if(page===6)modal.close()}catch(e){$('issue').textContent=e.message}}
+async function saveDefaults(){let {PageSize,MediaType,Ink,...o}=getopts(),opts={PageSize,MediaType,Ink};if(o['fit-to-page'])opts['fit-to-page']=o['fit-to-page'];try{await api('action',{a:'defaults',opts,queue:S.epson});$('issue').textContent='Gecontroleerd in CUPS · schaal alleen in CUPSLink';await refresh();if(page===6){modal.close();toast('Standaarden bevestigd door CUPS')}}catch(e){$('issue').textContent=e.message}}
 function edit(id,all=false){
  let j=S.jobs.find(j=>j.id===id),opts=JSON.parse(j.options),ids=all?S.jobs.filter(x=>x.state==='Concept').map(x=>x.id):[id]
  let fields=[['PageSize','Formaat',sizeNames],['paper','Papiersoort',Object.fromEntries(Object.entries(paperTypes).map(([k,v])=>[k,v[0]]))],['quality','Kwaliteit',{}],['Ink','Kleur',{COLOR:'Kleur',MONO:'Zwart-wit'}],['orientation-requested','Richting',{'':'Automatisch',3:'Staand',4:'Liggend'}],['number-up','Pagina’s per vel',{1:1,2:2,4:4,6:6,9:9,16:16}],['fit-to-page','Schaal',{true:'Passend maken','':'Ware grootte'}]]
- modal.innerHTML='<div class="bar"><h2 class="grow">'+(all?ids.length+' bestanden · eerste voorbeeld':esc(j.name))+'</h2>'+btn('Sluiten','modal.close()')+'</div>'+picker('destination',all||j.state==='Concept'&&!Object.keys(opts).length?printChoice||S.printer:j.queue)+'<div id="optionAlert"></div><img alt="Voorbeeld" id="preview" src="/preview/'+id+'/1"><div class="tools">'+btn('‹','flip(-1)')+'<span id="pn">1 / '+j.pages+'</span>'+btn('›','flip(1)')+'</div><form id="options"><label>Exemplaren<input name="copies" type="number" value="1" min="1" max="50" required></label><label>Pagina’s<input name="page-ranges" placeholder="Alle of 1-3,5"></label>'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar">'+btn('Profiel laden','profile(false)')+btn('Profiel bewaren','profile(true)')+(S.admin?'<span id="saveProfileDefaults">'+btn('Als standaard','saveDefaults()')+'</span>':'')+'<span class="grow"></span><button class="primary" form="options">'+(j.state==='Concept'?'In wachtrij plaatsen':'Opslaan')+'</button></div><small id="issue"></small>'
+ modal.innerHTML='<div class="bar"><h2 class="grow">'+(all?ids.length+' bestanden · eerste voorbeeld':esc(j.name))+'</h2>'+btn('Sluiten','modal.close()')+'</div>'+picker('destination',all||j.state==='Concept'&&!Object.keys(opts).length?printChoice||S.printer:j.queue)+'<small>Alleen deze opdracht of selectie · Profielen blijven op dit apparaat.</small><div id="optionAlert"></div><img alt="Voorbeeld" id="preview" src="/preview/'+id+'/1"><div class="tools">'+btn('‹','flip(-1)')+'<span id="pn">1 / '+j.pages+'</span>'+btn('›','flip(1)')+'</div><form id="options"><label>Exemplaren<input name="copies" type="number" value="1" min="1" max="50" required></label><label>Pagina’s<input name="page-ranges" placeholder="Alle of 1-3,5"></label>'+fields.map(([k,t,values])=>'<label>'+t+'<select name="'+k+'"'+(k==='paper'?' onchange="fillQuality()"':'')+'>'+Object.entries(values).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label>').join('')+'</form><div class="bar">'+btn('Profiel laden','profile(false)')+btn('Profiel bewaren','profile(true)')+(S.admin?'<span id="saveProfileDefaults">'+btn('Als standaard voor CUPS en CUPSLink','saveDefaults()')+'<small>Alleen formaat, papier, kwaliteit en kleur. Schaal alleen in CUPSLink.</small>'+'</span>':'')+'<span class="grow"></span><button class="primary" form="options">'+(j.state==='Concept'?'In wachtrij plaatsen':'Opslaan')+'</button></div><small id="issue"></small>'
  let current=1;window.flip=delta=>{current=Math.max(1,Math.min(j.pages,current+delta));$("preview").src="/preview/"+id+"/"+current;$("pn").textContent=current+" / "+j.pages};fillQuality();setopts({'orientation-requested':'',...S.defaults,...(Object.keys(opts).length?{'fit-to-page':'',...opts}:{copies:1})});$('options').onchange=optionsChanged;modal.showModal()
  $('options').onsubmit=async e=>{e.preventDefault();let opts=getopts();let submit=e.submitter;submit.disabled=true
  try{let queue=$('destination').value;await api('action',all?{a:'batch',ids,opts,queue}:{a:j.state==='Concept'?'send':'edit',id,opts,queue});queueFilter='';modal.close();await refresh();go(2)}catch(err){$('issue').textContent=err.message;submit.disabled=false;await refresh()}}

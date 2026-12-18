@@ -44,7 +44,15 @@ def defaults(args,ppds=Path('/etc/cups/ppd')):
         k,_,v=o.partition('=')
         if k not in ('PageSize','MediaType','Ink') or not re.fullmatch(r'[\w.-]{1,40}',v) or not re.search(r'(?m)^\*'+k+' '+re.escape(v)+'[/:]',text): return print('Printer kent '+o[:60]+' niet')
         cmd+=['-o',k+'='+v]
-    return run(*cmd)
+    if not run(*cmd): return False
+    saved=ppd.read_text(errors='replace')
+    missing=[o.split('=')[0] for o in opts if not re.search(
+        r'(?m)^\*Default'+re.escape(o.split('=')[0])+r':\s*'+re.escape(o.split('=')[1])+r'[ \t]*$',saved)]
+    if missing:
+        print('Niet bevestigd door de CUPS-driver · '+', '.join(missing))
+        return False
+    print('Gecontroleerd')
+    return True
 import json
 from urllib.parse import urlsplit,unquote
 
@@ -193,6 +201,17 @@ def manage(data):
         c=cups.Connection(host='/run/cups/cups.sock')
         current=c.getPrinters()
         if op in ('broadcast-info','broadcast-start','broadcast-set'): return broadcast(c,current,name,data)
+        if op in ('names','default'):
+            if name not in current or name in c.getClasses():
+                raise ValueError('Kies een bestaande printerwachtrij.')
+            if op=='default':
+                c.setDefault(name)
+                if c.getDefault()!=name: raise ValueError('CUPS bevestigt de standaardprinter niet.')
+            else:
+                label=clean_label(data['label'])
+                if not label: raise ValueError('Vul de netwerknaam in.')
+                c.setPrinterInfo(name,label)
+            return True
         if op=='alias': return change_alias(c,current,name,data)
         if op in ('edit','remove') and name in aliases() and (op=='remove' or data.get('shared') is not True):
             raise ValueError('Verwijder eerst de korte verbindingsnaam via Naam wijzigen.')

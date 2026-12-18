@@ -1,14 +1,32 @@
-# CUPSLink 0.1.22
+# CUPSLink 0.1.23
+
+## Namen en standaardprinter
+
+Open **Beheer → Printers → Naam wijzigen**. Met **Dezelfde naam gebruiken op het netwerk** volgt de naam in CUPSLink de CUPS-beschrijving. Schakel dit uit om een eigen naam voor CUPSLink te bewaren. De netwerknaam blijft de beschrijving op de CUPS-server (poort 631). Bij netwerkdetectie kan er bijvoorbeeld `@ matrix` achter staan. Controleer de aankondiging bij **Netwerkdetectie**. Een al geïnstalleerde printer kan zijn lokale beschrijving behouden.
+
+Onder **Geavanceerd** staan het vaste IPP-adres en de optionele netwerkalias. Een bestaande alias blijft na de update werken. Een alias kan apart verschijnen bij automatisch zoeken. Verwijder deze alleen als apparaten het korte adres niet meer gebruiken. Gebruik voor nieuwe apparaten het vaste printeradres.
+
+De update wijzigt geen bestaande standaardprinter. De kaart toont of CUPS en CUPSLink dezelfde standaard gebruiken. Kies **Ook standaard op server** of **Standaard voor beide** om ze gelijk te zetten. De keuze geldt voor nieuwe opdrachten. De standaardprinter op een laptop blijft een lokale keuze.
+
+| Instelling | Bereik |
+| --- | --- |
+| Netwerknaam, locatie en delen | CUPS-server |
+| Papierformaat, papiersoort, kwaliteit en kleur | CUPSLink en de CUPS-wachtrij van de Epson. Apparaten kunnen eigen opties meesturen. |
+| Schaal als standaard, gasttoegang, bewaartermijn en doorsturen pauzeren | Alleen CUPSLink |
+| Afdrukopties in het voorbeeld | Huidige opdracht of selectie |
+| Profiel en thema | Huidige browser |
+
+CUPSLink leest de naam, locatie, deelstatus en standaardprinter na een wijziging terug. Voor de Epson controleert de beheerfunctie de opgeslagen driverstandaarden. Bij een afwijking verschijnt een foutmelding. Controleer na een gedeeltelijke wijziging eerst de kaart voordat je opnieuw opslaat.
 
 ## Printers en opdrachten
 
-Een actieve korte netwerknaam die alleen naar de gekoppelde printer verwijst, verschijnt op dezelfde kaart. De server kan beide namen blijven aankondigen. Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
+Een actieve netwerkalias die alleen naar de gekoppelde printer verwijst, verschijnt op dezelfde kaart. De server kan beide namen blijven aankondigen. Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
 
 ## Automatisch vinden op het lokale netwerk
 
 Open als beheerder **Beheer → Printers → Netwerkdetectie**. Een update wijzigt de netwerktoegang en aankondigingen niet automatisch.
 
-1. Controleer bij **Configureren** de printernaam, locatie en het delen via CUPS. De printernaam kan met een servernaam worden aangevuld. De korte netwerknaam is een aparte CUPS-groep. Schakel delen alleen uit als bestaande netwerkverbindingen mogen stoppen.
+1. Controleer bij **Configureren** de printernaam, locatie en het delen via CUPS. De printernaam kan met een servernaam worden aangevuld. De netwerkalias is een aparte CUPS-groep. Schakel delen alleen uit als bestaande netwerkverbindingen mogen stoppen.
 2. Start Avahi als dat nodig is. Deze knop schakelt de systeemdienst ook bij het opstarten in. Installeer bij een ontbrekende dienst op Ubuntu eerst `sudo apt install avahi-daemon`.
 3. Controleer alle gedeelde printers en groepen voordat je **Aankondigen aanzetten** kiest. De server gebruikt DNS-SD via mDNS op de lokale netwerken waarop Avahi en CUPS actief zijn. Aan gebruikt `Browsing Yes` en `BrowseLocalProtocols dnssd`. Uit gebruikt `BrowseLocalProtocols none` en laat Avahi voor andere diensten draaien. CUPSLink wijzigt geen firewallregels en opent de CUPS-webinterface niet.
 4. Kies **Opnieuw controleren** om de lokale IPP- en IPPS-aankondigingen voor de exacte wachtrij op te vragen. Test ook vanaf de laptop.
@@ -33,7 +51,7 @@ Gebruik op Linux het vaste adres met `/printers/` voor Connection. De lokale naa
 
 Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 631. Kies Windows 11 of 10, macOS of de sectie voor Fedora, Ubuntu, Debian, Linux Mint, Arch Linux/Manjaro of openSUSE. In Windows kun je het getoonde HTTP-adres in de printerwizard plakken. Op Linux kun je een opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
 
-Klik in **Beheer → Printers** naast de titel op **Naam wijzigen**. Vul de printernaam en eventueel de korte netwerknaam in. Controleer het voorgestelde adres en klik op Opslaan. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. Dit maakt mogelijk ook een extra naam zichtbaar via netwerkdetectie. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
+Klik in **Beheer → Printers** naast de titel op **Naam wijzigen**. Vul de printernaam en eventueel de netwerkalias in. Controleer het voorgestelde adres en klik op Opslaan. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. Dit maakt mogelijk ook een extra naam zichtbaar via netwerkdetectie. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
 
 Bij een verdwenen USB-poort zoekt CUPSLink na minimaal acht seconden opnieuw naar de XP-322. Er volgt maximaal één extra poging per aanvraag, alleen bij een vrije wachtrij. De laatste meting is geen actuele controle van de cartridges. Als de fout blijft optreden, controleer op de server tijdens de fout:
 
@@ -51,15 +69,15 @@ Ontbreekt de Epson in lsusb, controleer dan voeding en kabel. Is de Epson zichtb
 Ga als beheerder naar **Beheer → Printers → Printer toevoegen**. Kies een gevonden USB- of IPP-printer of voer zelf het lokale IPv4-adres, de hostnaam of een IPP(S)-URI in. Een los adres krijgt standaard het pad `/ipp/print`. Gebruik voor een ander pad de volledige URI uit de printerhandleiding. De server accepteert particuliere IPv4-netwerken en poorten 631 en 443.
 
 1. Klik op **Verbinding testen**. Voor USB controleert CUPSLink of CUPS het apparaat ziet. Voor IPP vraagt de app de printerkenmerken op. Dit verbruikt geen papier.
-2. Geef de wachtrij een unieke naam. De weergavenaam en locatie kun je later wijzigen via **Configureren**. De technische naam blijft behouden voor de koppeling met bestaande opdrachten. Gebruik voor de oorspronkelijke Epson de bestaande wachtrij.
+2. Geef de wachtrij een unieke naam. Wijzig de naam via **Naam wijzigen** en de locatie via **Configureren**. De technische naam blijft behouden voor de koppeling met bestaande opdrachten. Gebruik voor de oorspronkelijke Epson de bestaande wachtrij.
 3. Kies IPP Everywhere bij een compatibele netwerkprinter of zoek een geïnstalleerde driver op modelnummer. Zet delen alleen aan als andere apparaten de wachtrij via CUPS mogen gebruiken. Dit staat los van gasttoegang tot het portaal.
-4. Kies **Toevoegen**. Controleer de nieuwe kaart en gebruik **Testpagina** voor één echte afdruk. De ster wijzigt de standaard voor nieuwe opdrachten in CUPSLink. De systeemstandaard blijft ongewijzigd.
+4. Kies **Toevoegen**. Controleer de nieuwe kaart en gebruik **Testpagina** voor één echte afdruk. De ster wijzigt de standaard voor nieuwe opdrachten in CUPSLink en op de CUPS-server.
 
 Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de wachtrij en de optie om de wachtrij te verwijderen. Controleer voor verwijdering dat er geen actieve opdrachten zijn en voorkom dat andere apparaten tijdens de wijziging nieuwe opdrachten indienen. Opgeslagen historie blijft bestaan. Een andere printer kiezen maakt de Epson niet fysiek los van USB.
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.22 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.23 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

@@ -51,7 +51,7 @@ class TestQueue(unittest.TestCase):
         with patch.object(app,'demo',False),patch.object(app,'printer_command') as cmd:
             self.act('guest')
             self.client.post('/logout',json={})
-            for op in ('add','edit','discover','remove','verify','drivers'):
+            for op in ('add','edit','discover','remove','verify','drivers','names'):
                 self.assertEqual(self.client.post('/printers',json={'op':op}).status_code,403)
             cmd.assert_not_called()
 
@@ -60,15 +60,45 @@ class TestQueue(unittest.TestCase):
         post=lambda **data:self.client.post('/printers',json=data)
         with patch.object(app,'demo',False),patch.object(app,'connection') as conn,patch.object(app,'printer_command',return_value=True) as cmd,patch.object(app,'verify_printer',return_value='usb://M/P') as verify:
             conn.return_value.getPrinters.return_value={'Laser':{'printer-info':'Office'}}
-            self.assertEqual(post(op='add',name='Laser',uri='usb://M/P',driver='test').status_code,200)
+            self.assertEqual(post(op='add',name='Laser',uri='usb://M/P',driver='test',label='Office').status_code,200)
             verify.assert_called_once()
             self.assertEqual(app.status['printers'][0]['info'],'Office')
-            self.assertEqual(post(op='edit',name='Laser',label='Test').status_code,200)
+            self.assertEqual(post(op='edit',name='Laser',label='Test').status_code,409)
             self.assertEqual(post(op='remove',name=app.printer).status_code,409)
             i=self.upload()
             with app.db() as d: d.execute("UPDATE jobs SET queue='Laser' WHERE id=?",(i,))
             self.assertEqual(post(op='remove',name='Laser',confirm='Laser').status_code,409)
             self.assertEqual(cmd.call_count,2)
+
+    def test_names_and_default_sync(self):
+        from unittest.mock import patch
+        row={'printer-info':'Epson thuis','printer-is-shared':True}
+        with patch.object(app,'demo',False),patch.object(app,'connection') as conn,patch.object(app,'printer_command') as cmd,patch.object(app,'printer',app.printer),patch.dict(app.status):
+            conn.return_value.getPrinters.return_value={'Epson':row}
+            post=lambda **data:self.client.post('/printers',json=dict(op='names',name='Epson',**data))
+            current=lambda:self.client.get('/state').json()['status']['printers'][0]
+            self.assertEqual(post(local='Bureau',label='Epson thuis',linked=False).status_code,200)
+            self.assertEqual(current()['network'],'Epson thuis')
+            self.assertEqual(current()['info'],'Bureau')
+            self.assertFalse(current()['linked'])
+            self.assertEqual(post(local='Nieuw',label='Anders',linked=True).status_code,409)
+            self.assertEqual(current()['info'],'Bureau')
+            row['printer-info']='Nieuw'
+            self.assertEqual(post(local='Nieuw',label='Anders',linked=True).status_code,200)
+            cmd.assert_called_with(dict(op='names',name='Epson',label='Nieuw'))
+            self.assertTrue(current()['linked'])
+            self.assertEqual(current()['info'],'Nieuw')
+            self.assertEqual(post(local='',label='Anders',linked=False).status_code,400)
+            choose=lambda:self.client.post('/action',json=dict(a='queue',v='Epson'))
+            old=app.printer
+            cmd.side_effect=app.HTTPException(409,'Niet bevestigd')
+            self.assertEqual(choose().status_code,409)
+            self.assertEqual(app.printer,old)
+            cmd.side_effect=None
+            self.assertEqual(choose().status_code,200)
+            cmd.assert_called_with({'op':'default','name':'Epson'})
+            self.assertEqual(app.printer,'Epson')
+            self.assertEqual(app.status['serverDefault'],'Epson')
 
     def test_manage_helper(self):
         import admin,sys,io
@@ -86,6 +116,13 @@ class TestQueue(unittest.TestCase):
                 with self.assertRaises(ValueError): admin.manage({**new,**args})
             with self.assertRaises(ValueError): admin.manage(dict(op='remove',name='Office',confirm='Office'))
             run.assert_not_called()
+            self.assertTrue(admin.manage(dict(op='names',name='Office',label='Thuis')))
+            c.setPrinterInfo.assert_called_with('Office','Thuis')
+            self.assertTrue(admin.manage(dict(op='default',name='Office')))
+            c.setDefault.assert_called_with('Office')
+            c.getDefault.return_value='Other'
+            with self.assertRaises(ValueError): admin.manage(dict(op='default',name='Office'))
+            c.getDefault.return_value='Office'
             self.assertTrue(admin.manage(new))
             self.assertIn('printer-is-shared=true',run.call_args.args[0])
             self.assertTrue(admin.manage(dict(op='edit',name='Office',label='Study')))
@@ -422,11 +459,15 @@ class TestQueue(unittest.TestCase):
             old=admin.run
             admin.run=lambda *a: calls.append(a) or True
             try:
-                admin.defaults(['Q','PageSize=A4','MediaType=PLAIN_NORMAL','Ink=MONO'],Path(tmp))
+                with Path(tmp,'Q.ppd').open('a') as f:
+                    f.write('*DefaultPageSize: A4\n*DefaultMediaType: PLAIN_NORMAL\n*DefaultInk: MONO\n')
+                self.assertTrue(admin.defaults(['Q','PageSize=A4','MediaType=PLAIN_NORMAL','Ink=MONO'],Path(tmp)))
                 self.assertEqual(calls[-1],('/usr/sbin/lpadmin','-p','Q','-o','PageSize=A4','-o','MediaType=PLAIN_NORMAL','-o','Ink=MONO'))
                 for bad in (['Q','Ink=COLOR'],['Q','Duplex=None'],['../x','Ink=MONO'],['Nope','Ink=MONO'],['Q','Ink=MONO;rm']):
                     admin.defaults(bad,Path(tmp))
                 self.assertEqual(len(calls),1)
+                Path(tmp,'Q.ppd').write_text('*Ink MONO/Mono: ""\n*DefaultInk: COLOR\n')
+                self.assertFalse(admin.defaults(['Q','Ink=MONO'],Path(tmp)))
             finally: admin.run=old
     def test_leave_d4(self):
         import socket

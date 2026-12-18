@@ -369,6 +369,8 @@ def worker():
                 except OSError: status['config']='Configuratie niet leesbaar'
             c=connection()
             status['printers']=printers(c)
+            try: status['serverDefault']=c.getDefault()
+            except Exception: status.pop('serverDefault',None)
             names={x['name'] for x in status['printers']}
             # Keep processing legacy local jobs addressed to an existing class.
             aliases={x['alias']:x['name'] for x in status['printers'] if x.get('aliasActive')}
@@ -462,7 +464,13 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
+        view=status.copy()
+        view['printers']=[]
+        for x in status.get('printers',[]):
+            local=get(d,'local-name:'+x['name'])
+            view['printers'].append(dict(x,network=x.get('info') or x['name'],
+                                         info=local or x.get('info') or x['name'],linked=not local))
+        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=view,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
@@ -595,6 +603,34 @@ def verify_printer(uri):
 
 printer_lock=threading.Lock()
 
+def verify_printer_settings(name,data):
+    try:
+        items=printers(connection())
+    except Exception as exc:
+        raise HTTPException(503,'CUPS kon na opslaan niet worden uitgelezen. Controleer de printerkaart.') from exc
+    status['printers']=items
+    row=next((x for x in items if x['name']==name),None)
+    if not row: raise HTTPException(409,'CUPS meldt deze printer niet meer.')
+    if data['op']=='alias':
+        alias=data.get('alias','').strip()
+        if row['alias']!=alias or alias and not row['aliasActive']:
+            raise HTTPException(409,'CUPS bevestigt de alias niet. Controleer de netwerkdetectie.')
+        return
+    expected={'info':data.get('label','').strip() or name}
+    if data['op']!='names':
+        expected.update(location=data.get('location','').strip(),shared=data.get('shared') is True)
+    labels={'info':'netwerknaam','location':'locatie','shared':'delen'}
+    diff=[labels[k] for k,v in expected.items() if row[k]!=v]
+    if diff: raise HTTPException(409,'CUPS bevestigt deze instellingen niet · '+', '.join(diff))
+
+def choose_default(d,name):
+    global printer
+    if not demo: printer_command({'op':'default','name':name})
+    put(d,'queue',name)
+    printer=status['serverDefault']=name
+    event(d,'Standaardprinter voor CUPSLink en CUPS · '+name)
+
+
 @app.post('/printers')
 def printer_admin(req:Request,data:dict):
     global printer
@@ -603,12 +639,30 @@ def printer_admin(req:Request,data:dict):
     op=data.get('op')
     if op=='discover': return discover()
     if op=='drivers': return printer_command({'op':'drivers'})
-    if op not in ('verify','add','edit','remove','alias','broadcast-info','broadcast-set','broadcast-start'): raise HTTPException(400,'Onbekende actie')
+    if op not in ('verify','add','edit','remove','alias','names','broadcast-info','broadcast-set','broadcast-start'): raise HTTPException(400,'Onbekende actie')
     if op in ('verify','add'):
         data['uri']=verify_printer(str(data.get('uri','')))
         if op=='verify': return {'uri':data['uri']}
     name=data.get('name')
     if not isinstance(name,str) or not name: raise HTTPException(400,'Vul de wachtrijnaam in.')
+    if op=='names':
+        from admin import clean_label
+        try:
+            local=clean_label(data.get('local'))
+            network=clean_label(data.get('label'))
+        except ValueError as exc: raise HTTPException(400,str(exc))
+        if not local or not network or type(data.get('linked')) is not bool:
+            raise HTTPException(400,'Vul beide namen in of kies Dezelfde naam gebruiken.')
+        req_linked=data['linked']
+        if req_linked: network=local
+        data={'op':'names','name':name,'label':network}
+        with printer_lock:
+            printer_command(data)
+            verify_printer_settings(name,data)
+            with db() as d:
+                put(d,'local-name:'+name,'' if req_linked else local)
+                event(d,'Netwerknaam gecontroleerd in CUPS · '+network)
+        return True
     if op=='broadcast-info':
         info=printer_command({'op':op,'name':name})
         status['avahi']=info['active']
@@ -627,16 +681,15 @@ def printer_admin(req:Request,data:dict):
                 if d.execute("SELECT 1 FROM jobs WHERE queue=? AND state NOT IN ('Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt')",(name,)).fetchone():
                     raise HTTPException(409,'Er zijn nog concepten of opdrachten. Kies daarvoor eerst een andere printer.')
                 printer_command(data)
+                d.execute('DELETE FROM settings WHERE k=?',('local-name:'+name,))
                 status['printers']=[x for x in status.get('printers',[]) if x['name']!=name]
         else:
             printer_command(data)
+            verify_printer_settings(name,data)
         with db() as d:
             if op in ('edit','add') and data.get('standard') is True:
-                printer=name
-                put(d,'queue',name)
+                choose_default(d,name)
             event(d,{'alias':'Verbindingsnaam gewijzigd','add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
-        try: status['printers']=printers(connection())
-        except Exception: pass
     return True
 
 def set_job_options(d,r,data):
@@ -688,9 +741,7 @@ def act(req:Request,data:dict):
         if a=='queue':
             if data.get('v') not in [x['name'] for x in status.get('printers') or []]: raise HTTPException(400,'Onbekende printer')
             global printer
-            printer=data['v']
-            put(d,'queue',printer)
-            event(d,'Printer gekozen · '+printer)
+            choose_default(d,data['v'])
             return True
         if a=='testpage':
             if data.get('v') not in [x['name'] for x in status.get('printers') or []]: raise HTTPException(400,'Onbekende printer')
@@ -704,9 +755,12 @@ def act(req:Request,data:dict):
         if a=='defaults':
             opts=validate(data.get('opts'),1)
             if not set(opts)<={'PageSize','MediaType','Ink','fit-to-page'}: raise HTTPException(400,'Ongeldige standaardinstelling')
+            if not {'PageSize','MediaType','Ink'}<=opts.keys(): raise HTTPException(400,'Kies formaat, papier en kleur.')
+            if not demo and (printer!=epson or data.get('queue',printer)!=printer):
+                raise HTTPException(409,'De standaardprinter is gewijzigd. Open de instellingen opnieuw.')
             # The CUPS queue default also covers jobs from other computers on the network.
             result='' if demo else helper(' '.join(['defaults',printer]+[k+'='+opts[k] for k in ('PageSize','MediaType','Ink')]))
-            if 'Gelukt' not in result and not demo: raise HTTPException(409,'CUPS weigerde de standaard: '+result.strip()[:200])
+            if not demo and not result.strip().endswith('Gecontroleerd'): raise HTTPException(409,'Standaarden niet bevestigd · '+result.strip()[-230:])
             put(d,'defaults',json.dumps(opts))
             event(d,'Standaardinstellingen opgeslagen voor CUPSLink en de CUPS-wachtrij')
             return True
