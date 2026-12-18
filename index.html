@@ -224,12 +224,23 @@ function clientAddress(x,short=true){
  const path=short&&x.aliasActive?'/classes/'+encodeURIComponent(x.alias):'/printers/'+encodeURIComponent(x.name).replace(/'/g,'%27')
  return {server,path,uri:'ipp://'+server+':8631'+path}
 }
+const copy=(title,value)=>'<div class="row"><div class="grow"><small>'+title+'</small><code style="overflow-wrap:anywhere">'+esc(value)+'</code></div>'+btn('Kopiëren','copyField(this)')+'</div>'
+function ippSettings(x,cmd){
+ const {uri}=clientAddress(x,false)
+ const settings=S.admin?cmd('Delen wijzigen','edit'):''
+ const title=row('IPP · printen via het netwerk',x.shared?'Gedeeld op poort 8631. Gebruik één adres per apparaat.':'Delen staat uit. De printer is alleen lokaal beschikbaar.',settings)
+ if(!x.shared)return title
+ return title+copy('IPP · standaardadres',uri)+
+   copy('IPPS · versleuteld, vereist een vertrouwd certificaat',uri.replace(/^ipp:/,'ipps:'))+
+   copy('Windows · gedeelde printer op naam',uri.replace(/^ipp:/,'http:'))+
+   (x.aliasActive&&x.alias?copy('IPP · optioneel aliasadres',clientAddress(x).uri):'')+
+   row('Verbinding controleren','Gebruik het standaardadres op je apparaat. Vul dit adres nooit in als verbinding van de server naar de USB-printer.',cmd('Instructies','connect'))
+}
 function connectLaptop(x){
  const {server,path,uri}=clientAddress(x,false)
  const original=clientAddress(x,false).uri
  const local=x.name.replace(/[^a-zA-Z0-9_-]/g,'_')
  const command="sudo lpadmin -p "+local+" -E -v '"+original+"' -m everywhere"
- const copy=(title,value)=>'<div class="row"><div class="grow"><small>'+title+'</small><code>'+esc(value)+'</code></div>'+btn('Kopiëren','copyField(this)')+'</div>'
  const windows=uri.replace(/^ipp:/,'http:')
  const platforms=[
   ['Fedora · KDE en GNOME','KDE: Systeeminstellingen → Printers → Printer toevoegen. GNOME: Instellingen → Printers → Ontgrendelen → Printer toevoegen.','sudo dnf install cups cups-client'],
@@ -263,7 +274,7 @@ function connectLaptop(x){
   'Kies de gedeelde printer op '+esc(server)+'. Ontbreekt hij? Kies Handmatig toevoegen of De printer die ik wil gebruiken, staat niet in de lijst.',
   'Kies Een gedeelde printer op naam selecteren. Plak het Windows-adres hieronder en klik op Volgende. Vraagt Windows om een driver, kies dan een passende driver voor dit model.',
   'Open de printereigenschappen en druk een testpagina af.'
- ])+copy('Windows-adres voor de wizard',windows)+'<small>Gebruik dit adres in de printerwizard. De CUPS-webpagina mag uitgeschakeld zijn.</small>')+
+ ])+copy('Windows-adres voor de wizard',windows)+'<small>Dit HTTP-adres is voor IPP in de Windows-wizard. Open CUPSLink in je browser via HTTPS.</small>')+
  panel('macOS',steps(['Systeeminstellingen → Printers en scanners → Voeg printer, scanner of fax toe → IP.','Kies Internet Printing Protocol (IPP). Vul de velden hieronder in en kies Voeg toe.'])+
  copy('Adres',server+':8631')+copy('Wachtrij',path)+copy('Voorgestelde naam',x.network||x.info||x.name))+
  '<h2>Linux</h2>'+linux+
@@ -285,7 +296,7 @@ function editNames(x){
  '<label>Extra alias (optioneel)<input id="aliasName" maxlength="63" value="'+esc(old)+'"></label>'+
  '<small>Een alias maakt een extra adres voor dezelfde printer. Begin met een letter en gebruik letters, cijfers, - of _. Bij wijzigen of wissen vervalt het oude korte adres.</small>'+
  '<code id="networkPreview" style="overflow-wrap:anywhere"></code>'+
- '<b>Vast IPP-adres · technische wachtrij</b><code style="overflow-wrap:anywhere">'+esc(original)+'</code>'+
+ copy('Vast IPP-adres · technische wachtrij',original)+
  '<small>Gebruik dit adres voor IPP Everywhere. De wachtrijnaam en historie blijven behouden.</small></div></details>'+
  '<div id="printerError" role="alert"></div><div class="tools"><button id="saveNames" class="primary">Opslaan en controleren</button>'+btn('Annuleren','modal.close()')+'</div></div>'
  const input=$('aliasName'),label=$('printerLabel'),save=$('saveNames'),note=$('printerError'),preview=$('networkPreview')
@@ -338,6 +349,7 @@ function printerCards(p){
   const usb=eps?tag(p.usb?'USB verbonden':'USB afwezig',p.usb?'':'warn'):''
   const title=esc(x.info||x.name)+'<small style="font-weight:400;overflow-wrap:anywhere">Netwerknaam · '+esc(x.network||x.info||x.name)+(x.shared?'':' (delen uit)')+'</small>'
   const details='<details class="diagnose" '+(openPanels.has(x.name)?'open':'')+' ontoggle="togglePanel(this.dataset.q,this.open)" data-q="'+esc(x.name)+'"><summary>Diagnose en geavanceerde instellingen</summary>'+
+    ippSettings(x,cmd)+
     (x.alias?row('Extra netwerkalias',esc(x.alias)+(x.aliasActive?' · Alleen handmatig via /classes/.':' · Niet actief')):'')+
     row('Technische wachtrij',esc(x.name)+' · Vast onderdeel van het IPP-adres.')+row('Technische status',esc([x.state,eps&&p.usb?'USB verbonden':'',x.shared?'Gedeeld':'Lokaal',x.location].filter(Boolean).join(' · ')))+row('Driver',esc(x.model||'Onbekend'))+row('Server → printer',esc(x.uri||'Onbekend'))+
     (eps?row('USB-slaap',!p.usb?'Controleer de kabel en zet de Epson aan.':p.usb==='on'?'Uitgeschakeld':'Toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'Slaap toestaan':'Slaap uitschakelen',p.usb==='on'?'sleep-on':'sleep-off',0):''):'')+
@@ -572,7 +584,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.0','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.1','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}

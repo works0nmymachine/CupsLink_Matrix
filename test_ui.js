@@ -126,9 +126,16 @@ vm.runInNewContext(script.split('refresh();setInterval')[0]+
 }`,{...sandbox,assert})
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
 `const device={name:'Q',info:'Bureau',network:'Epson thuis',alias:'ThuisAlias',aliasActive:true,shared:true,state:'Gereed'}
-S={admin:true,printer:'Q',epson:'Q',jobs:[],archive:[],events:[],remote:[],status:{serverDefault:null,printers:[device],usb:'on',ready:true,cups:true,avahi:true,space:8000}}
+S={address:'192.168.2.24',admin:true,printer:'Q',epson:'Q',jobs:[],archive:[],events:[],remote:[],status:{serverDefault:null,printers:[device],usb:'on',ready:true,cups:true,avahi:true,space:8000}}
 go(6)
 assert(main.innerHTML.includes('Netwerknaam · Epson thuis'))
+const advanced=main.innerHTML.split('Diagnose en geavanceerde instellingen</summary>')[1].split('</details>')[0]
+for(const scheme of ['ipp','ipps','http'])assert(advanced.includes(scheme+'://192.168.2.24:8631/printers/Q'))
+assert(advanced.includes('ipp://192.168.2.24:8631/classes/ThuisAlias'))
+assert(!advanced.includes(':631/'))
+assert(advanced.includes('Delen wijzigen'))
+assert(!ippSettings({...device,shared:false},()=> '').includes('://'))
+
 assert(!main.innerHTML.includes('Netwerknaam · ThuisAlias'))
 assert(main.innerHTML.includes('Ook standaard op server'))
 S.status.serverDefault='Q';render()

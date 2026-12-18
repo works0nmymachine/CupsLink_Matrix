@@ -41,10 +41,11 @@ check_idle(){
 import sqlite3,sys,cups
 d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
 if d.execute("PRAGMA quick_check").fetchone()[0]!='ok': sys.exit('Databasecontrole mislukt.')
-if d.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')").fetchone()[0]:
-    sys.exit('Controleer eerst de actieve CUPSLink-opdracht.')
 c=cups.Connection(host='/run/cups/cups.sock')
-if c.getJobs(which_jobs='not-completed'): sys.exit('CUPS heeft nog opdrachten. Wacht tot de wachtrij leeg is.')
+from switch_port import check_jobs
+check_jobs(c)
+active=d.execute("SELECT id,state FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')").fetchall()
+if active: sys.exit('Controleer in CUPSLink → Wachtrij → Actief · '+', '.join(f'#{i} {state}' for i,state in active))
 q=c.getPrinters().get(sys.argv[2],{})
 if not q.get('printer-is-shared') or not q.get('device-uri','').startswith('usb://EPSON/'):
     sys.exit('Controleer eerst de gedeelde USB-wachtrij van de Epson.')
@@ -92,5 +93,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.0 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.1 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

@@ -137,6 +137,17 @@ class Config(unittest.TestCase):
         response=message(extra=field(68,b'uri-security-supported',b'none'))
         self.assertIn(b'tls',ipp.packet(response,'matrix:8631',True)[0])
 
+    def test_migration_reports_pending(self):
+        c=Mock()
+        c.getJobs.return_value={140:{'job-state':4,'job-printer-uri':'ipp://localhost/printers/Epson',
+                                     'job-state-reasons':['job-hold-until-specified']}}
+        with self.assertRaisesRegex(SystemExit,'Epson-140 · Vastgehouden · job-hold-until-specified'):
+            switch_port.check_jobs(c)
+        self.assertIn('job-id',c.getJobs.call_args.kwargs['requested_attributes'])
+        c.cancelJob.assert_not_called()
+        c.getJobs.return_value={}
+        switch_port.check_jobs(c)
+
     def test_internal(self):
         raw='Port 631\nListen [::]:631\nListen /run/cups/cups.sock\nWebInterface Yes\n<Location />\n  Allow @LOCAL\n</Location>\n'
         after=switch_port.internal(raw)

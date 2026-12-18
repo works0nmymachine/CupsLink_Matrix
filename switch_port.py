@@ -11,6 +11,23 @@ import subprocess
 import sys
 import time
 
+def check_jobs(c):
+    jobs=c.getJobs(which_jobs='not-completed',requested_attributes=[
+        'job-id','job-printer-uri','job-state','job-state-reasons'])
+    if not jobs: return
+    from urllib.parse import urlsplit
+    states={3:'Wacht',4:'Vastgehouden',5:'Bezig',6:'Gestopt'}
+    lines=['Nog niet overgeschakeld. Deze CUPS-opdrachten staan open op de server:']
+    for number,j in sorted(jobs.items()):
+        queue=urlsplit(j.get('job-printer-uri','')).path.split('/')[-1]
+        reason=j.get('job-state-reasons',[])
+        if isinstance(reason,str): reason=[reason]
+        detail=', '.join(r for r in reason if r!='none')
+        lines.append(f"  {queue or 'CUPS'}-{number} · {states.get(j.get('job-state'),'Onbekend')}"+(' · '+detail if detail else ''))
+    lines.append('Controleer op Matrix met lpstat -W not-completed -o en lpstat -p. Er is niets geannuleerd.')
+    lines.append('Voer sudo bash update-portal.sh opnieuw uit zodra de wachtrij leeg is.')
+    raise SystemExit(chr(10).join(lines))
+
 def internal(raw):
     raw=re.sub(r'(</Policy>\s*\n)JobPrivateValues none\s*\Z',r'\1# JobPrivateValues none\n',raw)
     lines=[]
