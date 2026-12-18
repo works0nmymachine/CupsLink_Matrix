@@ -1,0 +1,201 @@
+"""Public IPP subset for CUPSLink. Native cupsd retains filtering, USB and spooling."""
+import asyncio
+import http.client
+import re
+import socket
+import struct
+import tempfile
+import time
+from urllib.parse import urlsplit
+from starlette.requests import Request
+from starlette.responses import Response
+
+SOCKET='/run/cups/cups.sock'
+PORT=8631
+MAX_FILE=128*1024*1024
+MAX_HEADER=256*1024
+# RFC 8011. Never relay arbitrary CUPS administration, file URLs or credentials.
+PRINT,VALIDATE,CREATE,SEND,CANCEL,GET_JOB,GET_PRINTER=2,4,5,6,8,9,11
+OPS={PRINT,VALIDATE,CREATE,SEND,CANCEL,GET_JOB,GET_PRINTER}
+QUEUE=re.compile(r'/(printers|classes)/([A-Za-z0-9_][A-Za-z0-9._-]{0,126})')
+JOB=re.compile(r'/jobs/([1-9][0-9]{0,9})')
+class Denied(ValueError): pass
+
+class Native(http.client.HTTPConnection):
+    def connect(self):
+        self.sock=socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCKET)
+
+def fields(data):
+    """Walk length-delimited IPP values, stopping before any document bytes."""
+    if len(data)<9 or data[0:2] not in (b'\1\0',b'\1\1',b'\2\0',b'\2\1',b'\2\2'):
+        raise ValueError('IPP version')
+    pos=8
+    group=0
+    key=b''
+    while pos<len(data):
+        start=pos
+        tag=data[pos]
+        pos+=1
+        if tag==3:
+            yield start,pos,group,tag,b'',b''
+            return
+        if tag<16:
+            group=tag
+            key=b''
+            yield start,pos,group,tag,key,b''
+            continue
+        if tag==127: pos+=4
+        size=int.from_bytes(data[pos:pos+2],'big')
+        pos+=2
+        if size:
+            key=data[pos:pos+size].lower()
+            if b'\x00' in key: raise Denied('invalid name')
+        pos+=size
+        n=int.from_bytes(data[pos:pos+2],'big')
+        pos+=2
+        end=pos+n
+        if end>len(data): break
+        yield start,end,group,tag,key,data[pos:end]
+        pos=end
+    raise ValueError('Incomplete IPP header')
+
+def packet(data,authority=None,tls=False):
+    """Public URLs never expose the internal socket. Leave all binary payloads intact."""
+    out=bytearray(data[:8])
+    attrs={}
+    for start,end,group,tag,key,val in fields(data):
+        if tag==3:
+            out.append(tag)
+            return bytes(out),end,attrs
+        if key in (b'printer-uri',b'job-uri',b'job-id') :
+            if not authority and group!=1: raise Denied('invalid target group')
+            if key in attrs and not authority: raise Denied('duplicate target')
+            if key==b'job-id':
+                if tag!=0x21 or len(val)!=4: raise ValueError('invalid job id')
+                attrs[key]=int.from_bytes(val,'big')
+            else:
+                if tag!=0x45 or not val or min(val)<33: raise ValueError('invalid URI')
+                attrs[key]=urlsplit(val.decode()).path
+        if tag==0x45 and (authority or key in (b'printer-uri',b'job-uri')):
+            uri=urlsplit(val.decode())
+            if uri.scheme in ('ipp','ipps','http','https'):
+                if not authority and (uri.scheme not in ('ipp','ipps') or uri.query or uri.fragment):
+                    raise Denied('invalid target')
+                scheme=('ipp' if uri.scheme.startswith('ipp') else 'http')
+                if authority and (tls or scheme=='http'): scheme+='s'
+                addr=authority or 'localhost:8631'
+                v=(scheme+'://'+addr+uri.path).encode()
+                out.extend(data[start:end-len(val)-2]+struct.pack('!H',len(v))+v)
+                continue
+            if not authority: raise Denied('invalid URI')
+        if authority and key==b'uri-security-supported' and tag==0x44:
+            security=b'tls' if tls else b'none'
+            out.extend(data[start:end-len(val)-2]+struct.pack('!H',len(security))+security)
+            continue
+        if authority and key==b'operations-supported' and tag==0x23 and int.from_bytes(val,'big') not in OPS:
+            # Preserve the first (named) value slot if a server advertises extensions first.
+            if data[start+1:start+3]==b'\0\0': continue
+            out.extend(data[start:end-4]+struct.pack('!I',PRINT))
+            continue
+        out.extend(data[start:end])
+
+def forward(path,header,body,length):
+    conn=Native('localhost',timeout=90)
+    try:
+        conn.putrequest('POST',path,skip_host=True,skip_accept_encoding=True)
+        conn.putheader('Host','localhost:8631')
+        conn.putheader('Content-Type','application/ipp')
+        conn.putheader('Content-Length',str(len(header)+length))
+        conn.endheaders(header)
+        if length: conn.send(body)
+        response=conn.getresponse()
+        if response.status!=200 or response.getheader('Content-Type','').split(';')[0]!='application/ipp':
+            raise OSError('CUPS HTTP '+str(response.status))
+        return response.read(4*1024*1024+1)
+    finally: conn.close()
+
+def destinations(conn):
+    queues=conn.getPrinters()
+    classes=conn.getClasses()
+    shared={k for k,v in queues.items() if v.get('printer-is-shared') and k not in classes}
+    paths={'/printers/'+q for q in shared}
+    for name,members in classes.items():
+        if isinstance(members,list) and len(members)==1 and members[0] in shared and queues.get(name,{}).get('printer-is-shared'):
+            paths.add('/classes/'+name)
+    return paths
+
+class Bridge:
+    def __init__(self,web,connection,address):
+        self.web=web
+        self.connection=connection
+        self.addr=address
+        self.owners={}
+        self.slots=asyncio.Semaphore(4)
+
+    def dispatch(self,body,size,path,ip,tls):
+        body.seek(0)
+        data=body.read(MAX_HEADER)
+        op=int.from_bytes(data[2:4],'big')
+        if op not in OPS: raise Denied('unsupported operation')
+        header,offset,attrs=packet(data)
+        if data[8]!=1 or (op not in (PRINT,SEND) and offset!=size): raise ValueError('invalid body')
+        queue=attrs.get(b'printer-uri')
+        job=attrs.get(b'job-uri')
+        jid=attrs.get(b'job-id')
+        if job is not None:
+            if not JOB.fullmatch(job) or jid is not None or queue is not None: raise Denied('job URI')
+            jid=int(job.split('/')[-1])
+        if op in (GET_JOB,SEND,CANCEL):
+            owner=self.owners.get(jid)
+            if not owner or owner[0]!=ip or owner[2]<time.monotonic(): raise Denied('unknown job')
+            if queue is not None and queue!=owner[1]: raise Denied('wrong printer')
+            queue=owner[1]
+        elif job is not None or jid is not None: raise Denied('unexpected job')
+        if not queue or not QUEUE.fullmatch(queue) or path not in ('/',queue,'/jobs','/jobs/'+str(jid)):
+            raise Denied('target')
+        if path.startswith('/jobs') and not jid: raise Denied('missing job')
+        if queue not in destinations(self.connection()): raise Denied('not shared')
+        body.seek(offset)
+        response=forward(job or queue,header,body,size-offset)
+        if response[4:8]!=header[4:8]: raise OSError('Invalid CUPS response')
+        result,_,reply=packet(response,self.addr+':8631',tls)
+        if op in (PRINT,CREATE) and response[2]==0:
+            job_uri=JOB.fullmatch(reply.get(b'job-uri',''))
+            number=reply.get(b'job-id') or (int(job_uri[1]) if job_uri else None)
+            if not number: return result
+            now=time.monotonic()
+            if len(self.owners)>=4096:
+                self.owners={i:v for i,v in list(self.owners.items())[-3072:] if v[2]>now}
+            self.owners[number]=(ip,queue,now+86400)
+        return result
+
+    async def __call__(self,scope,receive,send):
+        if scope['type']!='http': return await self.web(scope,receive,send)
+        req=Request(scope,receive)
+        tls=scope['scheme']=='https'
+        if req.headers.get('content-type','').split(';')[0].strip().lower()!='application/ipp':
+            if tls: return await self.web(scope,receive,send)
+            return await Response(status_code=403)(scope,receive,send)
+        if req.method!='POST' or req.headers.get('origin') or req.headers.get('content-encoding'):
+            return await Response(status_code=403)(scope,receive,send)
+        try:
+            if self.slots.locked(): return await Response(status_code=503)(scope,receive,send)
+            async with self.slots:
+                with tempfile.SpooledTemporaryFile(max_size=1024*1024) as body:
+                    size=0
+                    chunks=req.stream()
+                    while True:
+                        try: chunk=await asyncio.wait_for(anext(chunks),60)
+                        except StopAsyncIteration: break
+                        size+=len(chunk)
+                        if size>MAX_FILE: return await Response(status_code=413)(scope,receive,send)
+                        body.write(chunk)
+                    result=await asyncio.to_thread(self.dispatch,body,size,scope['path'],req.client.host,tls)
+                    reply=Response(result,media_type='application/ipp')
+        except asyncio.TimeoutError: reply=Response(status_code=408)
+        except Denied: reply=Response(status_code=403)
+        except ValueError: reply=Response(status_code=400)
+        except (OSError,RuntimeError,http.client.HTTPException): reply=Response(status_code=502)
+        await reply(scope,receive,send)

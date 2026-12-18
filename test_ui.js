@@ -22,24 +22,24 @@ queueFilter='';S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
-for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,addresses(a,b){assert.equal(a.uri,'ipp://192.168.10.1:631/printers/Epson');assert.equal(b.path,'/classes/Thuis')},
+for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,addresses(a,b){assert.equal(a.uri,'ipp://192.168.10.1:8631/printers/Epson');assert.equal(b.path,'/classes/Thuis')},
 guide(h,path){
  const labels=['Windows 11 en 10','macOS','Fedora','Ubuntu','Debian','Linux Mint','Arch Linux','openSUSE']
  const positions=labels.map(x=>h.indexOf('<summary>'+x))
  assert(positions.every((p,i)=>p>=0&&(!i||p>positions[i-1])))
- assert(h.includes('http://192.168.10.1:631/printers/Epson'));assert(h.includes('ipp://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/printers/Epson'))
+ assert(h.includes('http://192.168.10.1:8631/printers/Epson'));assert(h.includes('ipp://192.168.10.1:8631/'+path));assert(h.includes('ipp://192.168.10.1:8631/printers/Epson'))
  const fedora=h.slice(positions[2],positions[3])
  assert(fedora.includes('Use IPP Everywhere™')&&fedora.includes('XP-340')&&fedora.includes('Save'))
  assert(fedora.includes('IPP Everywhere werkt niet?')&&fedora.includes('-m everywhere'))
- assert(fedora.includes('ipp://192.168.10.1:631/printers/Epson'))
- assert(fedora.includes('Unable to create PPD')&&fedora.includes('lpstat -h 192.168.10.1:631 -p -c'))
+ assert(fedora.includes('ipp://192.168.10.1:8631/printers/Epson'))
+ assert(fedora.includes('Unable to create PPD')&&fedora.includes('ipptool -tv ipp://192.168.10.1:8631/printers/Epson'))
  assert(!fedora.includes('/classes/Thuis'))
- assert(fedora.includes("ipp://192.168.10.1:631/printers/Epson")&&fedora.includes('Queue Name'))
+ assert(fedora.includes("ipp://192.168.10.1:8631/printers/Epson")&&fedora.includes('Queue Name'))
  assert(!h.includes('Verbindingsnaam aanpassen'))
 },
 cards(h){assert(h.includes('Naam wijzigen'));assert(h.includes('Netwerknaam · Epson'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
  assert(h.includes('Printer toevoegen'))
- assert.equal((h.match(/class="diagnose"/g)||[]).length,2)
+ assert.equal((h.match(/class="diagnose"/g)||[]).length,3)
  assert.equal((h.match(/>Inkt opnieuw uitlezen</g)||[]).length,1)
  assert(!h.includes('Andere printers in CUPS'))
  assert(h.indexOf('Epson')<h.indexOf('Laser'))
@@ -59,7 +59,7 @@ async function testNames(){
  const code=script.split('refresh();setInterval')[0]+
  `S={address:"192.168.10.1"};api=submit;refresh=async()=>{};toast=()=>{};editNames({name:"Epson",info:"EPSON",location:"Boven",shared:true})`
  vm.runInNewContext(code,{...sandbox,document:{...sandbox.document,getElementById:k=>fields[k]},submit:async(path,data)=>requests.push(data)})
- assert.equal(fields.networkPreview.textContent,'ipp://192.168.10.1:631/classes/Home')
+ assert.equal(fields.networkPreview.textContent,'ipp://192.168.10.1:8631/classes/Home')
  await fields.saveNames.onclick()
  assert.equal(requests[0].label,'Werkkamer')
  assert.equal(requests[0].linked,true)

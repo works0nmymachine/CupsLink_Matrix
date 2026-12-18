@@ -18,7 +18,7 @@ lock=threading.RLock()
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 sessions={}
 tries={}
-status={}
+status={'port':8631,'network':os.getenv('PRINT_LAN',''),'interface':os.getenv('PRINT_INTERFACE','')}
 remote=[]
 @contextmanager
 def db():
@@ -565,7 +565,7 @@ def local_announcements(name):
         lines=p.stdout.splitlines()
         for i,uri in enumerate(lines):
             if not uri.startswith(('ipp://','ipps://')): continue
-            if unquote(urlsplit(uri).path).rstrip('/')=='/printers/'+name:
+            if urlsplit(uri).port==8631 and unquote(urlsplit(uri).path).rstrip('/')=='/printers/'+name:
                 found.append(dict(uri=uri,label=lines[i-1] if i and '://' not in lines[i-1] else ''))
         return found
     except (OSError,ValueError,subprocess.TimeoutExpired):
@@ -665,12 +665,19 @@ def printer_admin(req:Request,data:dict):
         return True
     if op=='broadcast-info':
         info=printer_command({'op':op,'name':name})
+        with db() as d: info['enabled']=get(d,'announce',os.getenv('PRINT_ANNOUNCE','1'))=='1'
+        info['protocols']='IPP en IPPS · 8631'
+        info['browsing']=info['enabled']
+        info['queues']=[x['name'] for x in status.get('printers',[]) if x.get('shared')]
         status['avahi']=info['active']
         info['announcements']=local_announcements(name) if info['active'] else None
         return info
     if op in ('broadcast-set','broadcast-start'):
         with printer_lock:
-            printer_command({'op':op,'name':name,'enabled':data.get('enabled')})
+            if op=='broadcast-start': printer_command({'op':op,'name':name})
+            else:
+                if type(data.get('enabled')) is not bool: raise HTTPException(400,'Kies aan of uit.')
+                with db() as d: put(d,'announce','1' if data['enabled'] else '0')
             message='Avahi ingeschakeld' if op=='broadcast-start' else 'DNS-SD voor gedeelde printers '+('aan' if data['enabled'] else 'uit')
             with db() as d: event(d,message)
         return True

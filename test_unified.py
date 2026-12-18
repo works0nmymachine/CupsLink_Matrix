@@ -1,0 +1,162 @@
+import os
+import asyncio
+import http.client
+import http.server
+import ipaddress
+import socket
+import socketserver
+import ssl
+import struct
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,patch
+
+os.environ.setdefault('STATE_DIRECTORY',tempfile.mkdtemp())
+import ipp_bridge as ipp
+import unified
+import switch_port
+
+def field(tag,key,value):
+    return struct.pack('!BH',tag,len(key))+key+struct.pack('!H',len(value))+value
+def uri(key,value): return field(69,key,value.encode())
+def jobid(n): return field(33,b'job-id',struct.pack('!I',n))
+def message(op=11,q='Epson',extra=b'',payload=b''):
+    target=uri(b'printer-uri','ipp://matrix.local:8631/printers/'+q) if q else b''
+    return struct.pack('!HHIB',257,op,21,1)+field(71,b'attributes-charset',b'utf-8')+field(72,b'attributes-natural-language',b'en')+target+extra+b'\3'+payload
+
+class Scheduler(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_POST(self):
+        data=self.rfile.read(int(self.headers['content-length']))
+        self.server.calls.append((self.path,self.headers,data))
+        reply=data[:2]+b'\0\0'+data[4:8]+b'\1'+field(71,b'attributes-charset',b'utf-8')
+        if data[3]==11:
+            reply+=b'\4'+uri(b'printer-uri-supported','ipp://localhost:631/printers/Epson')
+        else:
+            reply+=b'\2'+jobid(140)+uri(b'job-uri','ipp://localhost:631/jobs/140')
+        reply+=b'\3'
+        self.send_response(200)
+        self.send_header('Content-Type','application/ipp')
+        self.send_header('Content-Length',str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+class Unified(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        loc=Path(tmp.name)
+        sock=str(loc/'cups.sock')
+        try:
+            self.server=socketserver.UnixStreamServer(sock,Scheduler)
+            p=patch.object(ipp,'SOCKET',sock)
+        except PermissionError:
+            # Some test runners permit loopback TCP but disable filesystem sockets.
+            self.server=socketserver.TCPServer(('127.0.0.1',0),Scheduler)
+            addr=self.server.server_address
+            def connect(conn): conn.sock=socket.create_connection(addr,timeout=4)
+            p=patch.object(ipp.Native,'connect',connect)
+        self.server.calls=[]
+        threading.Thread(target=self.server.serve_forever,args=(.02,),daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        p.start()
+        self.addCleanup(p.stop)
+        self.c=Mock()
+        self.c.getPrinters.return_value={'Epson':{'printer-is-shared':True},'Secret':{}}
+        self.c.getClasses.return_value={}
+        async def home(scope,receive,send):
+            await ipp.Response('CUPSLink')(scope,receive,send)
+        self.bridge=ipp.Bridge(home,lambda:self.c,'127.0.0.1')
+        cert=loc/'cert'
+        key=loc/'key'
+        await asyncio.to_thread(subprocess.run,['openssl','req','-x509','-newkey','rsa:2048','-nodes',
+            '-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1'],
+            check=True,capture_output=True)
+        self.ctx=ssl.create_default_context(cafile=str(cert))
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert,key)
+        sock=socket.create_server(('127.0.0.1',0))
+        self.port=sock.getsockname()[1]
+        self.task=asyncio.create_task(unified.listen(sock,ctx,self.bridge,ipaddress.ip_network('127.0.0.0/8')))
+    async def asyncTearDown(self):
+        self.task.cancel()
+        try: await self.task
+        except asyncio.CancelledError: pass
+
+    def request(self,data=None,path='/printers/Epson',tls=False):
+        c=(http.client.HTTPSConnection('127.0.0.1',self.port,context=self.ctx,timeout=4) if tls else
+           http.client.HTTPConnection('127.0.0.1',self.port,timeout=4))
+        try:
+            if data is None: c.request('GET',path)
+            else: c.request('POST',path,data,{'Content-Type':'application/ipp','Cookie':'cl=private'})
+            r=c.getresponse()
+            return r.status,r.read()
+        finally: c.close()
+
+    async def test_protocols(self):
+        self.assertEqual(await asyncio.to_thread(self.request,None,'/',True),(200,b'CUPSLink'))
+        self.assertEqual((await asyncio.to_thread(self.request,None,'/state'))[0],403)
+        for tls in (False,True):
+            code,reply=await asyncio.to_thread(self.request,message(),tls=tls)
+            self.assertEqual(code,200)
+            self.assertIn((b'ipps' if tls else b'ipp')+b'://127.0.0.1:8631/printers/Epson',reply)
+            self.assertNotIn(b'localhost',reply)
+            self.assertNotIn('Cookie',self.server.calls[-1][1])
+
+    async def test_submit_once(self):
+        payload=b'%PDF-1.6\n'+bytes(range(256))*5000
+        code,r=await asyncio.to_thread(self.request,message(2,payload=payload))
+        self.assertEqual(code,200)
+        self.assertIn(b'ipp://127.0.0.1:8631/jobs/140',r)
+        self.assertEqual(len(self.server.calls),1)
+        self.assertTrue(self.server.calls[0][2].endswith(payload))
+        self.assertIn(b'ipp://localhost:8631/printers/Epson',self.server.calls[0][2])
+        self.assertEqual((await asyncio.to_thread(self.request,message(9,None,uri(b'job-uri','ipp://matrix.local:8631/jobs/140')),'/jobs/140'))[0],200)
+
+    async def test_create_send(self):
+        self.assertEqual((await asyncio.to_thread(self.request,message(5)))[0],200)
+        self.assertEqual((await asyncio.to_thread(self.request,message(6,extra=jobid(140),payload=b'test')))[0],200)
+        self.assertEqual(len(self.server.calls),2)
+        self.assertTrue(self.server.calls[-1][2].endswith(b'test'))
+
+    async def test_boundaries(self):
+        for body,path in [(message(0x4003),'/admin/'),(message(3),'/printers/Epson'),(message(8,extra=jobid(140)),'/printers/Epson'),
+                          (message(q='Secret'),'/printers/Secret'),(message(),'/printers/Other'),(message()[:-2],'/printers/Epson'),
+                          (message(extra=uri(b'printer-uri','ipp://localhost/printers/Secret')),'/printers/Epson')]:
+            self.assertIn((await asyncio.to_thread(self.request,body,path))[0],(400,403))
+        self.assertFalse(self.server.calls)
+
+class Config(unittest.TestCase):
+    def test_targets_and_tls(self):
+        for extra in [b'\x02'+jobid(140),uri(b'job-uri',''),uri(b'printer-uri\0','ipp://localhost/printers/Secret')]:
+            with self.assertRaises(ValueError): ipp.packet(message(extra=extra))
+        response=message(extra=field(68,b'uri-security-supported',b'none'))
+        self.assertIn(b'tls',ipp.packet(response,'matrix:8631',True)[0])
+
+    def test_internal(self):
+        raw='Port 631\nListen [::]:631\nListen /run/cups/cups.sock\nWebInterface Yes\n<Location />\n  Allow @LOCAL\n</Location>\n'
+        after=switch_port.internal(raw)
+        self.assertEqual(after.count('Listen /run/cups/cups.sock'),1)
+        self.assertEqual(after,switch_port.internal(after))
+        self.assertIn('Allow @LOCAL',after)
+        self.assertNotIn('631','\n'.join(l for l in after.splitlines() if not l.startswith('#')))
+        with self.assertRaises(ValueError): switch_port.internal('Listen 10.1.1.2:9090')
+    def test_network(self):
+        link={'ifname':'enp2s0','addr_info':[dict(local='192.168.2.24',prefixlen=24,family='inet')]}
+        self.assertIn('PRINT_LAN=192.168.2.0/24',switch_port.lan('192.168.2.24',[link]))
+        with self.assertRaises(ValueError): switch_port.lan('127.0.0.1',[link])
+    def test_avahi(self):
+        q=dict(info='Epson thuis',name='Epson',alias='Old')
+        attrs={'document-format-supported':['application/pdf','image/urf'],'urf-supported':['V1.4','CP1']}
+        name,txt=unified.records(q,attrs,'matrix','192.168.2.24')
+        self.assertEqual(name,'Epson thuis @ matrix')
+        self.assertIn('rp=printers/Epson',txt)
+        self.assertNotIn('Old',str(txt))
+        group=Mock()
+        unified.publish(group,2,[(name,txt)])
+        self.assertEqual([x.args[4] for x in group.AddService.call_args_list],['_ipp._tcp','_ipps._tcp'])
+        self.assertTrue(all(x.args[7]==8631 for x in group.AddService.call_args_list))

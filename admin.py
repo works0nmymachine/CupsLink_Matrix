@@ -174,16 +174,8 @@ def broadcast(c,current,name,data):
                         active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','avahi-daemon.service'],
                                               capture_output=True,timeout=4).returncode==0)
         return settings
-    if op=='broadcast-start':
-        args=['/usr/bin/systemctl','enable','--now','avahi-daemon.service']
-    else:
-        enabled=data.get('enabled')
-        if type(enabled) is not bool: raise ValueError('Kies aan of uit.')
-        if c.getJobs(which_jobs='not-completed',requested_attributes=['job-id']):
-            raise ValueError('CUPS heeft nog opdrachten. Wacht tot de wachtrij leeg is.')
-        args=['/usr/sbin/cupsctl','-h','/run/cups/cups.sock']
-        # Leave Listen, access controls, shared flags and the web interface untouched.
-        args+=['Browsing=Yes','BrowseLocalProtocols=dnssd'] if enabled else ['BrowseLocalProtocols=none']
+    if op!='broadcast-start': raise ValueError('Onbekende actie')
+    args=['/usr/bin/systemctl','enable','--now','avahi-daemon.service']
     result=subprocess.run(args,capture_output=True,text=True,timeout=15)
     if result.returncode: raise ValueError((result.stderr or 'Wijziging mislukt. Controleer Diagnose.')[:350])
     return True
@@ -200,7 +192,7 @@ def manage(data):
         fcntl.flock(f,fcntl.LOCK_EX)
         c=cups.Connection(host='/run/cups/cups.sock')
         current=c.getPrinters()
-        if op in ('broadcast-info','broadcast-start','broadcast-set'): return broadcast(c,current,name,data)
+        if op in ('broadcast-info','broadcast-start'): return broadcast(c,current,name,data)
         if op in ('names','default'):
             if name not in current or name in c.getClasses():
                 raise ValueError('Kies een bestaande printerwachtrij.')

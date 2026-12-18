@@ -1,7 +1,7 @@
 [Unit]
-Description=CUPSLink printportaal
+Description=CUPSLink Printserver IPP/IPPS en HTTPS op 8631
 After=network-online.target cups.service
-Wants=network-online.target cupslink-admin.socket
+Wants=network-online.target cupslink-admin.socket cups.service avahi-daemon.service
 
 [Service]
 User=cupslink
@@ -11,7 +11,8 @@ WorkingDirectory=/opt/cupslink
 StateDirectory=cupslink
 StateDirectoryMode=0700
 EnvironmentFile=/etc/cupslink/address
-ExecStart=/usr/bin/python3 -m uvicorn app:app --no-proxy-headers --host $ADDRESS --port 8631 --ssl-keyfile /etc/cupslink/server.key --ssl-certfile /etc/cupslink/server.crt
+EnvironmentFile=/etc/cupslink/lan
+ExecStart=/usr/bin/python3 /opt/cupslink/unified.py
 Restart=always
 RestartSec=8
 ProtectSystem=strict
@@ -24,3 +25,4 @@ UMask=0077
 
 [Install]
 WantedBy=multi-user.target
+

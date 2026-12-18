@@ -2,49 +2,95 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo 'Gebruik sudo bash update-portal.sh'; exit 1; }
-systemctl is-active --quiet cupslink.service
-if [[ ! -x /usr/bin/ippfind || ! -x /usr/bin/ipptool || ! -r /usr/share/cups/ipptool/get-printer-attributes.test ]]; then
-    apt-get update
-    apt-get install -y --no-install-recommends cups-ipp-utils
-fi
+exec 9>/run/cupslink-migration.lock
+flock -n 9 || exit 1
 state=/var/lib/cupslink
-[[ -s $state/jobs.db && -f /opt/cupslink/app.py ]]
+addr=$(sed -n 's/^ADDRESS=//p' /etc/cupslink/address)
+queue=EPSON_XP-322_323_325_Series
+[[ -s $state/jobs.db && -s /etc/cupslink/server.crt && -s /etc/cupslink/server.key ]]
+if [[ ${1:-} != --initial ]]; then systemctl is-active --quiet cupslink.service; fi
+if ! /usr/bin/python3 -c 'import dbus' || [[ ! -x /usr/bin/ippfind || ! -x /usr/sbin/avahi-daemon ]]; then
+    apt-get update
+    apt-get install -y --no-install-recommends cups-ipp-utils python3-dbus avahi-daemon
+fi
+/usr/bin/python3 -c 'import cups,dbus,uvicorn,fastapi; from uvicorn.protocols.http.h11_impl import H11Protocol'
+systemctl is-active --quiet avahi-daemon.service || { echo 'Start eerst Avahi met sudo systemctl enable --now avahi-daemon'; exit 1; }
 umask 077
 backup=$(mktemp -d /var/backups/cupslink-XXXXXXXX)
 echo "Back-up in $backup"
-systemctl stop cupslink.service
-trap 'systemctl start cupslink.service' EXIT
-cp -a "$state" /opt/cupslink/app.py /opt/cupslink/index.html /opt/cupslink/admin.py "$backup/"
-python3 - "$state/jobs.db" <<'PY'
-import sqlite3,sys
-d=sqlite3.connect(sys.argv[1])
-if d.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')").fetchone()[0]:
-    sys.exit("Controleer eerst de actieve CUPSLink-opdracht en probeer dan opnieuw.")
-PY
-rollback(){
-    cp -a "$backup/app.py" "$backup/index.html" "$backup/admin.py" /opt/cupslink/
-    echo 'Vorige appbestanden teruggezet. De bestaande wachtrij is behouden.'
-}
-trap rollback ERR
-install -m 644 app.py admin.py index.html /opt/cupslink/
-cd /opt/cupslink
-runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 - <<'PY'
-import app,admin
-with app.db() as d:
-    if 'queue' not in {r[1] for r in d.execute('PRAGMA table_info(jobs)')}:
-        raise SystemExit('Printerveld ontbreekt.')
-    if d.execute('PRAGMA quick_check').fetchone()[0]!='ok':
-        raise SystemExit('Databasecontrole mislukt.')
-    print('Historische CUPS-records behouden:',d.execute('SELECT count(*) FROM cups_archive').fetchone()[0])
-print('Beschikbare printers:',', '.join(app.connection().getPrinters()))
-
-PY
-trap - ERR
+if [[ ${1:-} == --initial ]]; then touch "$backup/initial"; fi
+cp -a /etc/cups/cupsd.conf "$backup/"
+cp -a "$backup/cupsd.conf" "$backup/candidate"
+/usr/bin/python3 switch_port.py prepare "$addr" "$backup/candidate" >"$backup/new-lan"
+candidate=$(mktemp /etc/cups/cupsd.conf.XXXXXXXX)
+trap 'rm -f "$candidate"' EXIT
+cp "$backup/candidate" "$candidate"
+/usr/sbin/cupsd -t -c "$candidate"
+rm -f "$candidate"
 trap - EXIT
-if ! systemctl start cupslink.service || ! sleep 3 || ! systemctl is-active --quiet cupslink.service; then
-    systemctl stop cupslink.service
-    rollback
-    systemctl start cupslink.service
-    exit 1
+if [[ -f /etc/cupslink/lan ]] && grep -q unified.py /etc/systemd/system/cupslink.service 2>/dev/null; then
+    grep '^PRINT_ANNOUNCE=[01]$' /etc/cupslink/lan >>"$backup/new-lan"
+else
+    /usr/bin/python3 -c 'import admin; print("PRINT_ANNOUNCE="+str(int(admin.broadcast_settings(admin.conf.read_text())["enabled"])))' >>"$backup/new-lan"
 fi
-echo 'CUPSLink 0.1.23 actief. Vernieuw de pagina.'
+for f in /opt/cupslink/{app.py,admin.py,index.html,unified.py,ipp_bridge.py} /etc/systemd/system/cupslink.service /etc/cupslink/lan; do
+    if [[ -f "$f" ]]; then cp -a "$f" "$backup/"; fi
+done
+check_idle(){
+/usr/bin/python3 - "$state/jobs.db" "$queue" <<'PY'
+import sqlite3,sys,cups
+d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+if d.execute("PRAGMA quick_check").fetchone()[0]!='ok': sys.exit('Databasecontrole mislukt.')
+if d.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')").fetchone()[0]:
+    sys.exit('Controleer eerst de actieve CUPSLink-opdracht.')
+c=cups.Connection(host='/run/cups/cups.sock')
+if c.getJobs(which_jobs='not-completed'): sys.exit('CUPS heeft nog opdrachten. Wacht tot de wachtrij leeg is.')
+q=c.getPrinters().get(sys.argv[2],{})
+if not q.get('printer-is-shared') or not q.get('device-uri','').startswith('usb://EPSON/'):
+    sys.exit('Controleer eerst de gedeelde USB-wachtrij van de Epson.')
+print('Historische CUPS-records behouden:',d.execute('SELECT count(*) FROM cups_archive').fetchone()[0])
+PY
+}
+check_idle
+rollback(){
+    result=$?
+    trap - EXIT
+    echo "Update afgebroken. Terugzetten van $backup"
+    bash ./restore-631.sh "$backup"
+    exit "$result"
+}
+trap rollback EXIT
+systemctl stop cupslink.service 2>/dev/null || [[ ${1:-} == --initial ]]
+cp -a "$state" "$backup/"
+check_idle
+cmp /etc/cups/cupsd.conf "$backup/cupsd.conf"
+install -m 644 app.py admin.py index.html ipp_bridge.py unified.py /opt/cupslink/
+install -m 644 cupslink.service /etc/systemd/system/cupslink.service
+install -m 640 -g cupslink "$backup/new-lan" /etc/cupslink/lan
+(cd /opt/cupslink && runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 -c 'import unified,dbus; print(list(unified.app.connection().getPrinters()))')
+cp -a "$backup/candidate" /etc/cups/cupsd.conf
+systemctl daemon-reload
+systemctl restart cups.service
+systemctl start cupslink.service
+/usr/bin/python3 switch_port.py check "$addr" "$queue"
+systemctl is-active --quiet cupslink.service
+if (cd /opt/cupslink && runuser -u cupslink -- env STATE_DIRECTORY="$state" PRINT_ANNOUNCE="$(sed -n 's/^PRINT_ANNOUNCE=//p' /etc/cupslink/lan)" /usr/bin/python3 -c '
+import app,os,sys
+with app.db() as d: sys.exit(0 if app.get(d,"announce",os.environ["PRINT_ANNOUNCE"])=="1" else 42)
+'); then
+    found=no
+    for attempt in 1 2 3; do
+        if timeout 8 ippfind -T 3 _ipp._tcp --local --print | grep -F ":8631/printers/$queue"; then found=yes; break; fi
+        sleep 2
+    done
+    [[ $found == yes ]] || { echo "Lokale DNS-SD-controle mislukt. Controleer Avahi."; journalctl -u cupslink -n 10 --no-pager; exit 1; }
+else
+    [[ $? == 42 ]] || exit 1
+    echo "Automatische detectie blijft uit."
+fi
+if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/backups/cupslink-before-8631 ]]; then
+    ln -sfn "$backup" /var/backups/cupslink-before-8631
+fi
+trap - EXIT
+echo "CUPSLink 0.2.0 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "Herstel van deze update met sudo bash restore-631.sh $backup"
