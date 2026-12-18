@@ -31,13 +31,14 @@ with app.db() as d:
 queue=app.printer
 lines=subprocess.check_output(['lpstat','-W','completed','-o',queue],text=True).splitlines()
 expected={int(s.split()[0].rsplit('-',1)[1]) for s in lines if s.startswith(queue+'-')}
-jobs=app.connection().getJobs(which_jobs='completed',requested_attributes=app.history_fields)
+if not expected: raise SystemExit('Geen afgesloten opdrachten gevonden via lpstat.')
+jobs=app.migration_jobs(app.connection(),expected)
 n=app.archive_jobs(jobs)
 with app.db() as d:
     found={r[0] for r in d.execute('SELECT cid FROM cups_archive WHERE queue=?',(queue,))}
     matched=d.execute('SELECT COUNT(*) FROM cups_archive a JOIN jobs j ON j.id=a.local_id WHERE a.queue=?',(queue,)).fetchone()[0]
     print('CUPS-historie:',n,'| gekoppeld aan CUPSLink:',matched,'| apart in archief:',len(app.archived(d)))
-    if not expected or expected-found:
+    if n!=len(expected) or expected-found:
         raise SystemExit('Controle mislukt. Ontbrekende nummers: '+str(sorted(expected-found)))
     print('Alle',len(expected),'zichtbare nummers gecontroleerd.')
 PY
@@ -49,4 +50,4 @@ if ! systemctl start cupslink.service || ! sleep 3 || ! systemctl is-active --qu
     systemctl start cupslink.service
     exit 1
 fi
-echo 'Controleer Historie en maak een testafdruk. De CUPS-webinterface is nog actief.'
+echo 'Controleer Historie en maak een testafdruk. De instelling van de CUPS-webinterface is ongewijzigd.'

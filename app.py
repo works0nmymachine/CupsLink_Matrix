@@ -172,9 +172,38 @@ def confirm(d,r,cid,look):
     elif look and look['state'] in ('Idle','Sleeping'): change(d,r,'Voltooid','',cid)
     elif age>(900 if look else 120): change(d,r,'Verstuurd','Printer gaf geen eindstatus. Controleer de uitvoer.',cid)
 states={3:'Wacht',4:'Vastgehouden',5:'Verwerken',6:'Gestopt',7:'Geannuleerd',8:'Mislukt',9:'Voltooid'}
-history_fields=['job-name','job-state','job-state-message','job-printer-uri',
+history_fields=['job-id','job-name','job-state','job-state-message','job-printer-uri',
                 'time-at-creation','job-originating-user-name','job-originating-host-name',
                 'job-impressions-completed','job-media-sheets-completed','job-k-octets']
+
+def queue_matches(j):
+    from urllib.parse import urlsplit, unquote
+    path=unquote(urlsplit(str(j.get('job-printer-uri') or '')).path)
+    return path.rstrip('/').rsplit('/',1)[-1].casefold()==printer.casefold()
+
+def read_jobs(c,which='all'):
+    # pycups only includes entries with an explicit job-id in the IPP reply.
+    return c.getJobs(which_jobs=which,requested_attributes=history_fields)
+
+def migration_jobs(c,expected):
+    jobs=read_jobs(c,'completed')
+    def usable(j):
+        return j.get('job-state') in (7,8,9) and queue_matches(j)
+    ready={cid:j for cid,j in jobs.items() if cid in expected and usable(j)}
+    print('CUPS-lijst:',len(jobs),'| passend bij de printer:',len(ready))
+    errors=[]
+    for cid in sorted(expected-ready.keys()):
+        try:
+            j=c.getJobAttributes(cid)
+            if j.get('job-id',cid)!=cid or not usable(j):
+                errors.append((cid,'status of printer wijkt af'))
+                continue
+            ready[cid]=j
+        except Exception as exc:
+            errors.append((cid,str(exc)))
+    if errors:
+        raise SystemExit(f'Import gestopt. {len(errors)} ontbrekende opdrachten. Eerste meldingen: {errors[:5]}')
+    return ready
 
 def archive_jobs(jobs):
     """Snapshot terminal IPP records. This table is never read by the dispatcher."""
@@ -185,7 +214,7 @@ def archive_jobs(jobs):
         records=[]
         for cid,j in jobs.items():
             state=j.get('job-state')
-            if state not in (7,8,9) or not str(j.get('job-printer-uri','')).endswith('/'+printer):
+            if state not in (7,8,9) or not queue_matches(j):
                 continue
             created=int(j.get('time-at-creation') or 0)
             title=j.get('job-name') or ''
@@ -213,7 +242,7 @@ def archived(d):
 
 def cycle(c,p,jobs,connected,look=None):
     global remote
-    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and v.get('job-printer-uri','').endswith('/'+printer) and not str(v.get('job-name','')).startswith('CL-')][:200]
+    remote=[dict(id=k,name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and queue_matches(v) and not str(v.get('job-name','')).startswith('CL-')][:200]
     with db() as d:
         r=d.execute("SELECT * FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1").fetchone()
         if r:
@@ -284,7 +313,7 @@ def worker():
             if n%10==1: status['printers']=printers(c)
             p=c.getPrinterAttributes(printer)
             status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
-            jobs=c.getJobs(which_jobs='all',requested_attributes=history_fields)
+            jobs=read_jobs(c)
             if n%6==1:
                 try:
                     status['archiveCount']=archive_jobs(jobs)

@@ -46,6 +46,28 @@ class TestQueue(unittest.TestCase):
     def act(self,a,i=None,opts={}):
         return self.client.post('/action',json=dict(a=a,id=i,opts=opts))
     def rows(self): return self.client.get('/state').json()['jobs']
+    def test_import_138_with_pycups_filter(self):
+        class Cups:
+            def getJobs(self,which_jobs,requested_attributes):
+                if 'job-id' not in requested_attributes:
+                    return {}
+                return {i:self.getJobAttributes(i) for i in range(1,139)}
+            def getJobAttributes(self,i):
+                return {'job-id':i,'job-state':9,'time-at-creation':100+i,
+                        'job-printer-uri':'ipp://localhost/printers/'+app.printer.lower()+'/'}
+        c=Cups()
+        expected=set(range(1,139))
+        self.assertEqual(set(app.read_jobs(c)),expected)
+        for _ in range(2):
+            self.assertEqual(app.archive_jobs(app.migration_jobs(c,expected)),138)
+        with app.db() as d:
+            self.assertEqual({r['id'] for r in app.archived(d)},expected)
+            self.assertEqual(len(app.archived(d)),138)
+        self.assertEqual(self.rows(),[])
+        c.getJobs=lambda **kwargs: {}
+        self.assertEqual(set(app.migration_jobs(c,expected)),expected)
+        c.getJobAttributes=lambda i: {'job-state':9,'job-printer-uri':'ipp://localhost/printers/Other'}
+        with self.assertRaises(SystemExit): app.migration_jobs(c,{1})
     def test_merge_history(self):
         i=self.upload()
         self.act('send',i)
@@ -197,6 +219,28 @@ class TestQueue(unittest.TestCase):
         self.act('black',first)
         app.cycle(self.c,self.p,{},True)
         self.assertEqual(len(sent),1)
+    def test_import_138_with_pycups_filter(self):
+        class Cups:
+            def getJobs(self,which_jobs,requested_attributes):
+                if 'job-id' not in requested_attributes:
+                    return {}
+                return {i:self.getJobAttributes(i) for i in range(1,139)}
+            def getJobAttributes(self,i):
+                return {'job-id':i,'job-state':9,'time-at-creation':100+i,
+                        'job-printer-uri':'ipp://localhost/printers/'+app.printer.lower()+'/'}
+        c=Cups()
+        expected=set(range(1,139))
+        self.assertEqual(set(app.read_jobs(c)),expected)
+        for _ in range(2):
+            self.assertEqual(app.archive_jobs(app.migration_jobs(c,expected)),138)
+        with app.db() as d:
+            self.assertEqual({r['id'] for r in app.archived(d)},expected)
+            self.assertEqual(len(app.archived(d)),138)
+        self.assertEqual(self.rows(),[])
+        c.getJobs=lambda **kwargs: {}
+        self.assertEqual(set(app.migration_jobs(c,expected)),expected)
+        c.getJobAttributes=lambda i: {'job-state':9,'job-printer-uri':'ipp://localhost/printers/Other'}
+        with self.assertRaises(SystemExit): app.migration_jobs(c,{1})
     def test_merge_history(self):
         i=self.upload()
         self.act('send',i)
