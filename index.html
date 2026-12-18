@@ -126,7 +126,7 @@ function render(){
  $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
  let tabs={2:[[2,'Actief'],[3,'Historie']],5:[[6,'Printers'],[4,'Diagnose'],[5,'Instellingen']]}[group(page)]
  let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+'</div>':'')
- if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Printen werkt. Beheerknoppen zie je pas na het inloggen.',btn('Inloggen','login()','primary')))
+ if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Log in voor de geïmporteerde CUPS-historie en beheerfuncties.',btn('Inloggen','login()','primary')))
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
  if(p.stuck)h+=card('CUPS zit vast',row('De printer neemt geen gegevens meer aan','Meestal is de inkt of het papier op. Kijk op het schermpje van de Epson. Zet de printer daarna uit en weer aan, of herstart CUPS.',S.admin?jobBtn('Herstart CUPS','cups',0):''))
@@ -136,15 +136,20 @@ function render(){
  if(active.some(j=>j.state==='Controle'))h+=tag('Controle nodig · wachtrij geblokkeerd','warn')
  const queue=card('Lokale wachtrij · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
  const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>'<div class="event"><time>'+date(x.ts)+'</time><span>'+esc(x.msg)+'</span></div>').join('')||row('Nog geen gebeurtenissen',''),S.events.length?btn('Kopiëren','copyText(eventText())'):'')
+ const combined=(page===0||page===3)?[...history,...(S.admin?S.archive||[]:[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)):[]
  if(page===0){
  h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn')+'<h2>Epson XP-322</h2><p class="sub">'+(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.'))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+inkLevels(p)+'</section>'
  if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.error||p.config||'Avahi niet actief'),p.error||!p.config?'Bekijk de diagnose voor meer informatie':'Printen blijft werken. Bij Diagnose kun je dit herstellen.',btn('Diagnose','go(4)')))
- h+=queue+events(8)
+ const recent=combined.slice(0,5).map(j=>{
+  const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
+  return row(esc(j.name),esc(origin)+(j.created?' · '+date(j.created):''),tag(j.state,j.state==='Voltooid'?'':j.state==='Verstuurd'?'blue':'warn'))
+ }).join('')
+ h+=queue+card((S.admin?'Printhistorie':'Lokale historie')+' · '+combined.length,recent||row('Nog geen afgeronde opdrachten',''),btn('Alle bekijken','go(3)'))+events(8)
  }
  if(page===1)h+='<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
  if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
  if(page===3){
-  const merged=[...history,...(S.archive||[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)).filter(matches)
+  const merged=combined.filter(matches)
   h+='<input id="find" placeholder="Zoek document, nummer, gebruiker of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'
   if(p.archiveError)h+=row('Import mislukt',esc(p.archiveError))
   h+=card('Printhistorie · '+merged.length,merged.map(j=>j.source?remoteRow(j):job(j)).join('')||row('Geen resultaten',''))
@@ -158,7 +163,7 @@ function render(){
  }
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.12','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.13','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
