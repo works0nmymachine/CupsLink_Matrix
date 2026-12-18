@@ -17,5 +17,8 @@ elif [[ -f "$backup/initial" && -f /etc/systemd/system/cupslink.service ]]; then
 fi
 systemctl daemon-reload
 systemctl restart cups.service
+if [[ -f "$backup/old-group.json" ]]; then
+    /usr/bin/python3 "$(dirname "$0")/retire_alias.py" restore "$backup" || echo "Controleer de oude groep met lpstat -c."
+fi
 if [[ -f "$backup/cupslink.service" ]]; then systemctl start cupslink.service; fi
 echo "Vorige diensten en configuratie hersteld. Wachtrij en actuele database behouden."

@@ -89,9 +89,10 @@ else
     [[ $? == 42 ]] || exit 1
     echo "Automatische detectie blijft uit."
 fi
+/usr/bin/python3 retire_alias.py retire "$backup"
 if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/backups/cupslink-before-8631 ]]; then
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.1 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.2 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

@@ -11,7 +11,7 @@ S.printer=S.epson='Epson';S.status.printers=[{name:'Epson'},{name:'Laser'}]
 S.archive[0].queue='Laser'
 go(6);cards(main.innerHTML)
 connectLaptop({name:'Epson',shared:true});guide(modal.innerHTML,'printers/Epson')
-connectLaptop({name:'Epson',shared:true,alias:'Thuis',aliasActive:true});guide(modal.innerHTML,'classes/Thuis')
+connectLaptop({name:'Epson',shared:true,alias:'Thuis',aliasActive:true});guide(modal.innerHTML,'printers/Epson')
 addresses(clientAddress(S.status.printers[0]),clientAddress({name:'Epson',alias:'Thuis',aliasActive:true}))
 
 S.admin=false;go(6);guestCards(main.innerHTML);S.admin=true
@@ -22,7 +22,7 @@ queueFilter='';S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
-for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,addresses(a,b){assert.equal(a.uri,'ipp://192.168.10.1:8631/printers/Epson');assert.equal(b.path,'/classes/Thuis')},
+for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,addresses(a,b){assert.equal(a.uri,'ipp://192.168.10.1:8631/printers/Epson');assert.equal(b.path,'/printers/Epson')},
 guide(h,path){
  const labels=['Windows 11 en 10','macOS','Fedora','Ubuntu','Debian','Linux Mint','Arch Linux','openSUSE']
  const positions=labels.map(x=>h.indexOf('<summary>'+x))
@@ -37,7 +37,7 @@ guide(h,path){
  assert(fedora.includes("ipp://192.168.10.1:8631/printers/Epson")&&fedora.includes('Queue Name'))
  assert(!h.includes('Verbindingsnaam aanpassen'))
 },
-cards(h){assert(h.includes('Naam wijzigen'));assert(h.includes('Netwerknaam · Epson'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
+cards(h){assert(h.includes('Naam wijzigen'));assert(!h.includes('Netwerknaam ·'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
  assert(h.includes('Printer toevoegen'))
  assert.equal((h.match(/class="diagnose"/g)||[]).length,3)
  assert.equal((h.match(/>Inkt opnieuw uitlezen</g)||[]).length,1)
@@ -59,22 +59,16 @@ async function testNames(){
  const code=script.split('refresh();setInterval')[0]+
  `S={address:"192.168.10.1"};api=submit;refresh=async()=>{};toast=()=>{};editNames({name:"Epson",info:"EPSON",location:"Boven",shared:true})`
  vm.runInNewContext(code,{...sandbox,document:{...sandbox.document,getElementById:k=>fields[k]},submit:async(path,data)=>requests.push(data)})
- assert.equal(fields.networkPreview.textContent,'ipp://192.168.10.1:8631/classes/Home')
+ assert(!fields.modal.innerHTML.includes('aliasName'))
+ assert(!fields.modal.innerHTML.includes('networkName'))
+ assert(!fields.modal.innerHTML.includes('sameName'))
  await fields.saveNames.onclick()
  assert.equal(requests[0].label,'Werkkamer')
- assert.equal(requests[0].linked,true)
- assert.equal(fields.networkName.disabled,true)
- assert.equal(requests[1].alias,'Home')
- fields.sameName.checked=false;fields.sameName.onchange()
- fields.networkName.value='Epson thuis';fields.networkName.oninput()
- fields.aliasName.value=''
+ assert.equal(requests[0].op,'names')
+ assert.equal(Object.keys(requests[0]).length,3)
+ fields.printerLabel.value=' '
  await fields.saveNames.onclick()
- assert.equal(requests[2].local,'Werkkamer')
- assert.equal(requests[2].label,'Epson thuis')
- assert.equal(requests[2].linked,false)
- fields.aliasName.value='ongeldige naam'
- await fields.saveNames.onclick()
- assert.equal(requests.length,3)
+ assert.equal(requests.length,1)
  console.log('Naam wijzigen OK')
 }
 testNames().catch(err=>{console.error(err);process.exitCode=1})
@@ -125,13 +119,13 @@ vm.runInNewContext(script.split('refresh();setInterval')[0]+
  assert(remoteRow({id:42,state}).includes('jobState '+tone))
 }`,{...sandbox,assert})
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
-`const device={name:'Q',info:'Bureau',network:'Epson thuis',alias:'ThuisAlias',aliasActive:true,shared:true,state:'Gereed'}
+`const device={name:'Q',info:'Epson thuis',alias:'ThuisAlias',aliasActive:true,shared:true,state:'Gereed'}
 S={address:'192.168.2.24',admin:true,printer:'Q',epson:'Q',jobs:[],archive:[],events:[],remote:[],status:{serverDefault:null,printers:[device],usb:'on',ready:true,cups:true,avahi:true,space:8000}}
 go(6)
-assert(main.innerHTML.includes('Netwerknaam · Epson thuis'))
+assert(main.innerHTML.includes('Epson thuis'))
 const advanced=main.innerHTML.split('Diagnose en geavanceerde instellingen</summary>')[1].split('</details>')[0]
 for(const scheme of ['ipp','ipps','http'])assert(advanced.includes(scheme+'://192.168.2.24:8631/printers/Q'))
-assert(advanced.includes('ipp://192.168.2.24:8631/classes/ThuisAlias'))
+assert(!advanced.includes('/classes/'))
 assert(!advanced.includes(':631/'))
 assert(advanced.includes('Delen wijzigen'))
 assert(!ippSettings({...device,shared:false},()=> '').includes('://'))

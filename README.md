@@ -1,4 +1,4 @@
-# CUPSLink 0.2.1
+# CUPSLink 0.2.2
 
 ## Eén netwerkpoort voor Matrix
 
@@ -35,9 +35,9 @@ Onder **Beheer → Printers → Diagnose en geavanceerde instellingen** staan de
 
 ## Namen en standaardprinter
 
-Open **Beheer → Printers → Naam wijzigen**. Met **Dezelfde naam gebruiken op het netwerk** volgt de naam in CUPSLink de CUPS-beschrijving. Schakel dit uit om een eigen naam voor CUPSLink te bewaren. De netwerknaam blijft de beschrijving op de CUPS-server en wordt op 8631 aangekondigd. Bij netwerkdetectie kan er bijvoorbeeld `@ matrix` achter staan. Controleer de aankondiging bij **Netwerkdetectie**. Een al geïnstalleerde printer kan zijn lokale beschrijving behouden.
+Open **Beheer → Printers → Naam wijzigen**. De printernaam in CUPS geldt ook voor CUPSLink en netwerkdetectie. Een eerder ingestelde lokale CUPSLink-naam wordt genegeerd. Fedora kan de servernaam toevoegen, bijvoorbeeld `@ matrix`. Bestaande lokale wachtrijen op laptops behouden hun eigen naam. De technische wachtrijnaam en het vaste IPP-pad blijven gelijk.
 
-Onder **Geavanceerd** staan het vaste IPP-adres en de optionele netwerkalias. Een gedeelde alias voor één gedeelde printer is handmatig bereikbaar via /classes/ op 8631. Verwijder deze alleen als apparaten het korte adres niet meer gebruiken. Gebruik voor nieuwe apparaten het vaste printeradres.
+De update verwijdert na de verbindingscontroles de oude CUPS-groep `EPSON_XP-322_TheoMajoWifi` als connections.json deze aan de USB-Epson koppelt, de Epson het enige lid is, de groep gereed is en geen serverstandaard is. Openstaande CUPS-taken blokkeren de overstap. De back-up bevat de oorspronkelijke koppeling en gegevens om de groep opnieuw aan te maken. Oudere historie wordt onder de Epson getoond. Gebruik voor apparaten die nog naar `/classes/EPSON_XP-322_TheoMajoWifi` verwijzen het vaste printeradres bovenaan. Via CUPSLink kun je geen nieuwe aliassen aanmaken.
 
 De update wijzigt geen bestaande standaardprinter. De kaart toont of CUPS en CUPSLink dezelfde standaard gebruiken. Kies **Ook standaard op server** of **Standaard voor beide** om ze gelijk te zetten. De keuze geldt voor nieuwe opdrachten. De standaardprinter op een laptop blijft een lokale keuze.
 
@@ -53,7 +53,7 @@ CUPSLink leest de naam, locatie, deelstatus en standaardprinter na een wijziging
 
 ## Printers en opdrachten
 
-Een actieve netwerkalias die alleen naar de gekoppelde printer verwijst, verschijnt op dezelfde kaart. Alleen de printer wordt aangekondigd. Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
+Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
 
 ## Automatisch vinden op het lokale netwerk
 
@@ -68,8 +68,6 @@ Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij e
 Gebruik op Linux het vaste adres met `/printers/` voor Connection. De lokale naam mag afwijken. Kies bij **Printer Driver** in KDE rechtsonder **Use IPP Everywhere™**. Sla geen vergelijkbaar Epson-model op. Controleer bij problemen het IPP-adres en de bereikbaarheid van de server op poort 8631.
 
 Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 8631. Kies Windows 11 of 10, macOS of de sectie voor Fedora, Ubuntu, Debian, Linux Mint, Arch Linux/Manjaro of openSUSE. In Windows kun je het getoonde HTTP-adres in de printerwizard plakken. Op Linux kun je een opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
-
-Klik in **Beheer → Printers** naast de titel op **Naam wijzigen**. Vul de printernaam en eventueel de netwerkalias in. Controleer het voorgestelde adres en klik op Opslaan. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. De alias wordt niet apart aangekondigd. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
 
 Bij een verdwenen USB-poort zoekt CUPSLink na minimaal acht seconden opnieuw naar de XP-322. Er volgt maximaal één extra poging per aanvraag, alleen bij een vrije wachtrij. De laatste meting is geen actuele controle van de cartridges. Als de fout blijft optreden, controleer op de server tijdens de fout:
 
@@ -95,7 +93,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.1 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.2 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

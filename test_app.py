@@ -77,18 +77,17 @@ class TestQueue(unittest.TestCase):
             conn.return_value.getPrinters.return_value={'Epson':row}
             post=lambda **data:self.client.post('/printers',json=dict(op='names',name='Epson',**data))
             current=lambda:self.client.get('/state').json()['status']['printers'][0]
-            self.assertEqual(post(local='Bureau',label='Epson thuis',linked=False).status_code,200)
-            self.assertEqual(current()['network'],'Epson thuis')
-            self.assertEqual(current()['info'],'Bureau')
-            self.assertFalse(current()['linked'])
-            self.assertEqual(post(local='Nieuw',label='Anders',linked=True).status_code,409)
-            self.assertEqual(current()['info'],'Bureau')
+            with app.db() as d: app.put(d,'local-name:Epson','Bureau')
+            self.assertEqual(post(label='Epson thuis').status_code,200)
+            self.assertEqual(current()['info'],'Epson thuis')
+            self.assertEqual(post(label='Nieuw').status_code,409)
             row['printer-info']='Nieuw'
-            self.assertEqual(post(local='Nieuw',label='Anders',linked=True).status_code,200)
+            self.assertEqual(post(label='Nieuw').status_code,200)
             cmd.assert_called_with(dict(op='names',name='Epson',label='Nieuw'))
-            self.assertTrue(current()['linked'])
             self.assertEqual(current()['info'],'Nieuw')
-            self.assertEqual(post(local='',label='Anders',linked=False).status_code,400)
+            self.assertEqual(post(label='').status_code,400)
+            self.assertEqual(post(label='A',local='B',linked=False).status_code,400)
+            self.assertEqual(self.client.post('/printers',json=dict(op='alias',name='Epson',alias='Test')).status_code,400)
             choose=lambda:self.client.post('/action',json=dict(a='queue',v='Epson'))
             old=app.printer
             cmd.side_effect=app.HTTPException(409,'Niet bevestigd')
@@ -203,34 +202,47 @@ class TestQueue(unittest.TestCase):
             c.getClasses.return_value={'Home':['Laser','Epson']}
             self.assertEqual(len(app.printers(c)),3)
 
-    def test_connection_name(self):
-        import admin
-        from unittest.mock import Mock,patch
+    def test_alias_retirement(self):
+        import retire_alias as m
+        import sqlite3,json
+        from unittest.mock import Mock
         c=Mock()
-        current={'Epson':{'printer-is-shared':True}}
-        classes={}
+        q,a=m.QUEUE,m.ALIAS
+        classes={a:[q],'Other':['Laser']}
         c.getClasses.side_effect=lambda:dict(classes)
         c.addPrinterToClass.side_effect=lambda name,new:classes.update({new:[name]})
         c.deleteClass.side_effect=lambda name:classes.pop(name)
-        c.getJobs.return_value={}
-        c.getPrinters.return_value=current
-        with tempfile.TemporaryDirectory() as t,patch.object(admin,'alias_file',Path(t)/'connections.json'):
-            for value in ('Epson','../bad','-option','a b'):
-                with self.assertRaises(ValueError): admin.change_alias(c,current,'Epson',{'alias':value})
-            admin.change_alias(c,current,'Epson',{'alias':'Home'})
-            self.assertEqual(classes,{'Home':['Epson']})
-            app.status['printers']=app.printers(c)
-            self.assertTrue(app.status['printers'][0]['aliasActive'])
-            self.assertEqual(app.job_queue({'job-printer-uri':'ipp://host/classes/Home'}),'Epson')
-            c.getJobs.return_value={5:{'job-printer-uri':'ipp://host/classes/Home'}}
-            with self.assertRaises(ValueError): admin.change_alias(c,current,'Epson',{'alias':'New','previous':'Home'})
-            c.getJobs.return_value={}
-            admin.change_alias(c,current,'Epson',{'alias':'New','previous':'Home'})
-            self.assertEqual(classes,{'New':['Epson']})
-            admin.change_alias(c,current,'Epson',{'alias':'','previous':'New'})
-            self.assertEqual(classes,{})
-            self.assertEqual(admin.aliases(),{})
+        c.getPrinterAttributes.return_value={'printer-is-accepting-jobs':True,'printer-state':3,'printer-is-shared':True}
+        c.getPrinters.return_value={q:{'device-uri':'usb://EPSON/XP'}}
+        c.getDefault.return_value=None
+        with tempfile.TemporaryDirectory() as t:
+            folder=Path(t)
+            links=folder/'mapping.json'
+            db=folder/'test.db'
+            with sqlite3.connect(db) as d:
+                d.executescript("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT);CREATE TABLE jobs(queue TEXT,state TEXT);")
+            links.write_text(json.dumps({q:a,'Laser':'Other'}))
+            classes[a].append('Laser')
+            with self.assertRaises(ValueError): m.retire(c,folder,links,db)
+            classes[a]=[q]
+            c.getDefault.return_value=a
+            with self.assertRaises(ValueError): m.retire(c,folder,links,db)
+            c.getDefault.return_value=None
+            c.getJobs.side_effect=[{140:{}},{},{141:{}},{},{}]
+            with self.assertRaises(ValueError): m.retire(c,folder,links,db)
+            with self.assertRaises(ValueError): m.retire(c,folder,links,db)
+            c.acceptJobs.assert_called_once_with(a)
+            c.deleteClass.assert_not_called()
+            m.retire(c,folder,links,db)
+            m.retire(c,folder,links,db)
+            c.deleteClass.assert_called_once_with(a)
+            self.assertEqual(classes,{'Other':['Laser']})
+            self.assertEqual(json.loads(links.read_text()),{'Laser':'Other'})
+            m.restore(c,folder,links)
+            self.assertEqual(classes[a],[q])
+            self.assertEqual(json.loads(links.read_text())[q],a)
             c.deletePrinter.assert_not_called()
+
     def test_manual_ink_after_timeout(self):
         from unittest.mock import patch
         app.status.update(usb='on',printers=[{'name':app.epson}],blocked=True,on=app.now(),ink=None)

@@ -464,13 +464,18 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
+        history=archived(d) if req.state.admin else []
+        former=get(d,'former-queue')
+        if former and not any(x['name']==former for x in status.get('printers',[])):
+            for r in rows:
+                if r['queue']==former: r['queue']=epson
+            for r in history:
+                if r['queue']==former: r['queue']=epson
         view=status.copy()
         view['printers']=[]
         for x in status.get('printers',[]):
-            local=get(d,'local-name:'+x['name'])
-            view['printers'].append(dict(x,network=x.get('info') or x['name'],
-                                         info=local or x.get('info') or x['name'],linked=not local))
-        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=view,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
+            view['printers'].append(dict(x,info=x.get('info') or x['name']))
+        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=history,admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=view,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
@@ -611,15 +616,10 @@ def verify_printer_settings(name,data):
     status['printers']=items
     row=next((x for x in items if x['name']==name),None)
     if not row: raise HTTPException(409,'CUPS meldt deze printer niet meer.')
-    if data['op']=='alias':
-        alias=data.get('alias','').strip()
-        if row['alias']!=alias or alias and not row['aliasActive']:
-            raise HTTPException(409,'CUPS bevestigt de alias niet. Controleer de netwerkdetectie.')
-        return
     expected={'info':data.get('label','').strip() or name}
     if data['op']!='names':
         expected.update(location=data.get('location','').strip(),shared=data.get('shared') is True)
-    labels={'info':'netwerknaam','location':'locatie','shared':'delen'}
+    labels={'info':'printernaam','location':'locatie','shared':'delen'}
     diff=[labels[k] for k,v in expected.items() if row[k]!=v]
     if diff: raise HTTPException(409,'CUPS bevestigt deze instellingen niet · '+', '.join(diff))
 
@@ -639,7 +639,7 @@ def printer_admin(req:Request,data:dict):
     op=data.get('op')
     if op=='discover': return discover()
     if op=='drivers': return printer_command({'op':'drivers'})
-    if op not in ('verify','add','edit','remove','alias','names','broadcast-info','broadcast-set','broadcast-start'): raise HTTPException(400,'Onbekende actie')
+    if op not in ('verify','add','edit','remove','names','broadcast-info','broadcast-set','broadcast-start'): raise HTTPException(400,'Onbekende actie')
     if op in ('verify','add'):
         data['uri']=verify_printer(str(data.get('uri','')))
         if op=='verify': return {'uri':data['uri']}
@@ -648,20 +648,16 @@ def printer_admin(req:Request,data:dict):
     if op=='names':
         from admin import clean_label
         try:
-            local=clean_label(data.get('local'))
-            network=clean_label(data.get('label'))
+            label=clean_label(data.get('label'))
         except ValueError as exc: raise HTTPException(400,str(exc))
-        if not local or not network or type(data.get('linked')) is not bool:
-            raise HTTPException(400,'Vul beide namen in of kies Dezelfde naam gebruiken.')
-        req_linked=data['linked']
-        if req_linked: network=local
-        data={'op':'names','name':name,'label':network}
+        if not label or any(k in data for k in ('local','linked','alias')):
+            raise HTTPException(400,'Gebruik één printernaam. Vernieuw de pagina.')
+        data={'op':'names','name':name,'label':label}
         with printer_lock:
             printer_command(data)
             verify_printer_settings(name,data)
             with db() as d:
-                put(d,'local-name:'+name,'' if req_linked else local)
-                event(d,'Netwerknaam gecontroleerd in CUPS · '+network)
+                event(d,'Printernaam bevestigd door CUPS · '+label)
         return True
     if op=='broadcast-info':
         info=printer_command({'op':op,'name':name})
@@ -696,7 +692,7 @@ def printer_admin(req:Request,data:dict):
         with db() as d:
             if op in ('edit','add') and data.get('standard') is True:
                 choose_default(d,name)
-            event(d,{'alias':'Verbindingsnaam gewijzigd','add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
+            event(d,{'add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
     return True
 
 def set_job_options(d,r,data):
