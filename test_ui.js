@@ -64,3 +64,27 @@ async function testNames(){
  console.log('Naam wijzigen OK')
 }
 testNames().catch(err=>{console.error(err);process.exitCode=1})
+els.optionAlert={}
+
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`S={address:'192.168.2.24',admin:true,printer:'Epson',epson:'Epson',jobs:[],remote:[],events:[],archive:[],status:{printers:[{name:'Epson',state:'Gereed',shared:true}],usb:'on',ready:true,cups:true,avahi:true,device:'Gereed',space:8000,why:'Geen antwoord binnen 15 seconden',blocked:true,last:{error:'Vervang cartridge: Blauw (cyaan)',checked:1797584340,ink:{'Blauw (cyaan)':0}}}}
+const p=S.status
+for(const i of [0,1,6,5,4]){go(i);staleCheck(main.innerHTML)}
+S.admin=false;go(1);staleCheck(main.innerHTML)
+updateOptionAlert();staleCheck($('optionAlert').innerHTML)
+p.printers.push({name:'Laser',state:'Gereed'})
+printChoice='Laser';render();clearCheck(main.innerHTML)
+p.why='';p.blocked=false;p.ink=p.last
+assert.equal(printProblem('Epson').title,'Printen geblokkeerd')
+p.inkReading=true;assert(printProblem('Epson').text.includes('Nieuwe meting'))
+p.inkReading=false;p.ink={error:'',ink:{'Blauw (cyaan)':90}}
+printChoice='Epson';render();clearCheck(main.innerHTML)
+p.usb='';assert(printProblem('Epson').text.includes('USB'))
+p.usb='on';p.reason=['media-jam-error'];assert(printProblem('Epson').text.includes('vastgelopen'))
+p.reason=[];p.ink=null;p.last=null;p.blocked=true
+assert.equal(printProblem('Epson').title,'Afdrukstatus onbekend')`,
+{...sandbox,assert,document:{...sandbox.document,getElementById:k=>k==='destination'?{value:'Epson'}:els[k]},staleCheck(h){
+ assert(h.includes('role="alert"')&&h.includes('herstel niet bevestigd')&&h.includes('Blauw (cyaan)'))
+ assert(!h.includes('CUPS · Gereed')&&!h.includes('>USB verbonden<'))
+},clearCheck(h){assert(!h.includes('role="alert"')&&!h.includes('Blauw (cyaan)'))}})
+console.log('Afdrukstatus OK')
