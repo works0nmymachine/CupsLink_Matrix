@@ -1,5 +1,6 @@
 """Public IPP subset for CUPSLink. Native cupsd retains filtering, USB and spooling."""
 import asyncio
+from collections import deque
 import http.client
 import re
 import socket
@@ -10,6 +11,9 @@ from urllib.parse import urlsplit
 from starlette.requests import Request
 from starlette.responses import Response
 
+# Volatile diagnostics, no document names or contents. Admin endpoint only.
+recent=deque(maxlen=32)
+STANDARD='/ipp/print'
 SOCKET='/run/cups/cups.sock'
 PORT=8631
 MAX_FILE=128*1024*1024
@@ -61,7 +65,7 @@ def fields(data):
         pos=end
     raise ValueError('Incomplete IPP header')
 
-def packet(data,authority=None,tls=False):
+def packet(data,authority=None,tls=False,standard_queue=None):
     """Public URLs never expose the internal socket. Leave all binary payloads intact."""
     out=bytearray(data[:8])
     attrs={}
@@ -94,7 +98,10 @@ def packet(data,authority=None,tls=False):
                 scheme=('ipp' if uri.scheme.startswith('ipp') else 'http')
                 if authority and (tls or scheme=='http'): scheme+='s'
                 addr=authority or 'localhost:8631'
-                v=(scheme+'://'+addr+uri.path).encode()
+                route=uri.path
+                if standard_queue and key==b'printer-uri' and route==STANDARD:
+                    route=standard_queue
+                v=(scheme+'://'+addr+route).encode()
                 out.extend(data[start:end-len(val)-2]+struct.pack('!H',len(v))+v)
                 continue
             if not authority: raise Denied('invalid URI')
@@ -135,7 +142,8 @@ def destinations(conn):
     return paths
 
 class Bridge:
-    def __init__(self,web,connection,address,record=None):
+    def __init__(self,web,connection,address,record=None,standard=None):
+        self.standard=standard
         self.record=record
         self.web=web
         self.connection=connection
@@ -153,6 +161,17 @@ class Bridge:
         queue=attrs.get(b'printer-uri')
         job=attrs.get(b'job-uri')
         jid=attrs.get(b'job-id')
+        allowed=None
+        if queue==STANDARD or path==STANDARD:
+            allowed=destinations(self.connection())
+            printers={p for p in allowed if p.startswith('/printers/')}
+            target='/printers/'+(self.standard or '')
+            if printers!={target} or not QUEUE.fullmatch(target):
+                raise Denied('no unique standard queue')
+            if queue==STANDARD:
+                header,offset,_=packet(data,standard_queue=target)
+                queue=target
+            if path==STANDARD: path=target
         if job is not None:
             if not JOB.fullmatch(job) or jid is not None or queue is not None: raise Denied('job URI')
             jid=int(job.split('/')[-1])
@@ -165,7 +184,8 @@ class Bridge:
         if not queue or not QUEUE.fullmatch(queue) or path not in ('/',queue,'/jobs','/jobs/'+str(jid)):
             raise Denied('target')
         if path.startswith('/jobs') and not jid: raise Denied('missing job')
-        if queue not in destinations(self.connection()): raise Denied('not shared')
+        if allowed is None: allowed=destinations(self.connection())
+        if queue not in allowed: raise Denied('not shared')
         body.seek(offset)
         submitted=int(time.time())
         response=forward(job or queue,header,body,size-offset)
@@ -221,4 +241,12 @@ class Bridge:
         except Denied: reply=Response(status_code=403)
         except ValueError: reply=Response(status_code=400)
         except (OSError,RuntimeError,http.client.HTTPException): reply=Response(status_code=502)
+        if req.client.host!=self.addr:
+            result_code='HTTP '+str(reply.status_code)
+            if reply.status_code==200:
+                code=int.from_bytes(reply.body[2:4],'big')
+                result_code='IPP OK' if code<256 else f'IPP 0x{code:04x}'
+            recent.appendleft(dict(ts=int(time.time()),ip=req.client.host,protocol='IPPS' if tls else 'IPP',
+                                   path=scope['path'] if QUEUE.fullmatch(scope['path']) or scope['path'] in ('/',STANDARD) else '…',
+                                   result=result_code))
         await reply(scope,receive,send)

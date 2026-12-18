@@ -1,4 +1,4 @@
-# CUPSLink 0.2.7
+# CUPSLink 0.2.8
 
 ## Eén netwerkpoort voor Matrix
 
@@ -77,11 +77,17 @@ CUPSLink leest bij nieuwe opdrachten via poort 8631 de meegestuurde IPP-document
 
 Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij een mislukte meting blijft de laatste fout zichtbaar met de meettijd. Controleer de printer, verhelp de fout en kies **Inkt opnieuw uitlezen**. Controleer de wachtrij voordat je een bestand opnieuw verstuurt.
 
+## Android
+
+Open Afdrukken in de telefooninstellingen en activeer de standaard afdrukservice. Laat alternatieve Epson-printservices tijdelijk uit tijdens de test. Bij handmatig toevoegen gebruik je bij voorkeur het volledige adres uit **Apparaat verbinden → Android**. Als je telefoon alleen host en poort vraagt, probeer dan `192.168.2.24:8631`. De server ondersteunt ook `/ipp/print` zodra de USB-Epson de enige gedeelde printer is. Dit is een extra pad naar dezelfde wachtrij en heeft geen eigen aankondiging. Een veld dat alleen een IP-adres accepteert kan een andere poort proberen.
+
+Open als beheerder **Netwerkdetectie → Opnieuw controleren** om de laatste acht IPP-verzoeken van andere apparaten binnen tien minuten te bekijken. Deze diagnose bewaart in het werkgeheugen maximaal 32 meldingen met tijdstip, IP-adres, protocol, printerpad en resultaat. Een lege lijst betekent dat er geen geregistreerd verzoek is, ook mogelijk bij een afgebroken TLS-verbinding. Controleer wifi, de ingeschakelde afdrukservice en het adres. De diagnose registreert geen mDNS-verkeer of documentinhoud.
+
 ## Een laptop verbinden
 
 Gebruik op Linux het vaste adres met `/printers/` voor Connection. De lokale naam mag afwijken. Kies bij **Printer Driver** in KDE rechtsonder **Use IPP Everywhere™**. Sla geen vergelijkbaar Epson-model op. Controleer bij problemen het IPP-adres en de bereikbaarheid van de server op poort 8631.
 
-Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 8631. Kies Windows 11 of 10, macOS of de sectie voor Fedora, Ubuntu, Debian, Linux Mint, Arch Linux/Manjaro of openSUSE. In Windows kun je het getoonde HTTP-adres in de printerwizard plakken. Op Linux kun je een opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
+Open Overzicht → Apparaat verbinden of Beheer → Printers → Apparaat verbinden. Gebruik het IPP-adres van de server op poort 8631. Kies Windows 11 of 10, macOS of de sectie voor Fedora, Ubuntu, Debian, Linux Mint, Arch Linux/Manjaro of openSUSE. In Windows kun je het getoonde HTTP-adres in de printerwizard plakken. Op Linux kun je een opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
 
 Bij een verdwenen USB-poort zoekt CUPSLink na minimaal acht seconden opnieuw naar de XP-322. Er volgt maximaal één extra poging per aanvraag, alleen bij een vrije wachtrij. De laatste meting is geen actuele controle van de cartridges. Als de fout blijft optreden, controleer op de server tijdens de fout:
 
@@ -107,7 +113,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.7 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.8 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

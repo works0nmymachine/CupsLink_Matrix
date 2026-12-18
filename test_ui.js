@@ -35,9 +35,10 @@ guide(h,path){
  assert(fedora.includes('Unable to create PPD')&&fedora.includes('ipptool -tv ipp://192.168.10.1:8631/printers/Epson'))
  assert(!fedora.includes('/classes/Thuis'))
  assert(fedora.includes("ipp://192.168.10.1:8631/printers/Epson")&&fedora.includes('Queue Name'))
+ assert(h.includes('Android · standaard afdrukservice'))
  assert(!h.includes('Verbindingsnaam aanpassen'))
 },
-cards(h){assert(h.includes('Naam wijzigen'));assert(!h.includes('Netwerknaam ·'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
+cards(h){assert(h.includes('Naam wijzigen'));assert(!h.includes('Netwerknaam ·'));assert(h.includes('Apparaat verbinden'));assert(h.includes('Server → printer'))
  assert(h.includes('Printer toevoegen'))
  assert.equal((h.match(/class="diagnose"/g)||[]).length,3)
  assert.equal((h.match(/>Inkt opnieuw uitlezen</g)||[]).length,1)

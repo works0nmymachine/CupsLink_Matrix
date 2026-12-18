@@ -42,6 +42,10 @@ def records(q,attrs,host,address):
     if not isinstance(kind,int): kind=0
     txt.append('printer-type=0x%X'%((kind | CUPS_PRINTER_REMOTE) & 0xffffffff))
     if attrs.get('printer-uuid'): txt.append('UUID='+attrs['printer-uuid'].removeprefix('urn:uuid:'))
+    # Forward only a value reported by the queue. Do not invent certification.
+    version=attrs.get('mopria-certified')
+    if isinstance(version,str) and version:
+        txt.append('mopria-certified='+version)
     urf=attrs.get('urf-supported')
     if urf: txt.append('URF='+(','.join(urf) if isinstance(urf,(tuple,list)) else urf))
     return name,tuple(short(v,255) for v in txt)
@@ -146,7 +150,7 @@ async def main():
     listener=socket.create_server((address,PORT),backlog=100)
     app.start()
     threading.Thread(target=advertiser,args=(address,interface),daemon=True).start()
-    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address,app.record_title),network))
+    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address,app.record_title,standard=app.epson),network))
     for sig in (signal.SIGTERM,signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig,task.cancel)
     try: await task

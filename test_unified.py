@@ -107,6 +107,29 @@ class Unified(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(b'localhost',reply)
             self.assertNotIn('Cookie',self.server.calls[-1][1])
 
+    async def test_android_standard_path(self):
+        self.bridge.standard='Epson'
+        self.bridge.addr='192.168.2.24'
+        target=uri(b'printer-uri','ipp://192.168.2.24:8631/ipp/print')
+        for tls in [False,True]:
+            code,r=await asyncio.to_thread(self.request,message(11,None,target),'/ipp/print',tls)
+            self.assertEqual(code,200)
+            self.assertIn(b':8631/printers/Epson',r)
+            self.assertEqual(self.server.calls[-1][0],'/printers/Epson')
+            self.assertIn(b'ipp://localhost:8631/printers/Epson',self.server.calls[-1][2])
+            self.assertEqual(ipp.recent[0]['result'],'IPP OK')
+        payload=b'%PDF-1.6 original data'
+        code,_=await asyncio.to_thread(self.request,message(2,None,target,payload),'/ipp/print')
+        self.assertEqual(code,200)
+        self.assertTrue(self.server.calls[-1][2].endswith(payload))
+        self.assertNotIn('original data',str(ipp.recent))
+        for printers in [{'Epson':{},'Laser':{'printer-is-shared':True}},
+                         {'Epson':{'printer-is-shared':True},'Laser':{'printer-is-shared':True}}]:
+            self.c.getPrinters.return_value=printers
+            code,_=await asyncio.to_thread(self.request,message(2,None,target,payload),'/ipp/print')
+            self.assertEqual(code,403)
+        self.assertEqual(len(self.server.calls),3)
+
     async def test_submit_once(self):
         payload=b'%PDF-1.6\n'+bytes(range(256))*5000
         code,r=await asyncio.to_thread(self.request,message(2,payload=payload))
@@ -215,6 +238,9 @@ class Config(unittest.TestCase):
         self.assertEqual(name,'Epson thuis @ matrix')
         self.assertIn('rp=printers/Epson',txt)
         self.assertIn('printer-type=0x2',txt)
+        self.assertFalse(any(t.startswith('mopria-certified=') for t in txt))
+        attrs['mopria-certified']='1.3'
+        self.assertIn('mopria-certified=1.3',unified.records(q,attrs,'matrix','192.168.2.24')[1])
         q['printerType']=0x100C
         _,txt=unified.records(q,attrs,'matrix','192.168.2.24')
         self.assertIn('printer-type=0x100E',txt)

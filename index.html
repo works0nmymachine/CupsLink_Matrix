@@ -268,10 +268,10 @@ function connectLaptop(x){
  '<p>Blijft de fout bij het juiste adres? Kies geen ander printermodel. Gebruik voorlopig Printen in CUPSLink om bestanden in de wachtrij te zetten.</p></details>'+
  '<p><b>Alternatief via de terminal</b></p><small>Controleer eerst met lpstat -v of de lokale naam vrij is. Gebruik de volgende opdracht alleen op de laptop.</small>'+copy('Printer toevoegen',command)+
  '<details><summary>Ontbreekt CUPS of draait de service niet?</summary>'+copy('CUPS installeren',install)+copy('CUPS starten','sudo systemctl enable --now cups.service')+'</details>')).join('')
- modal.innerHTML='<div class="bar"><h2 class="grow">Laptop verbinden</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
+ modal.innerHTML='<div class="bar"><h2 class="grow">Apparaat verbinden</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
  '<b>'+esc(x.info||x.name)+'</b>'+
  (!x.shared?'<p class="tag warn">Delen staat uit. Kies Configureren → Delen via CUPS.</p>':'')+
- '<small>Verbind je laptop met het lokale netwerk van de printserver. Kies hieronder je besturingssysteem.</small>'+
+ '<small>Verbind je apparaat met het lokale netwerk van de printserver. Kies hieronder je besturingssysteem.</small>'+
  panel('Windows 11 en 10',steps([
   '<b>Windows 11</b> · Instellingen → Bluetooth en apparaten → Printers en scanners → Apparaat toevoegen.<br><b>Windows 10</b> · Instellingen → Apparaten → Printers en scanners → Een printer of scanner toevoegen.',
   'Kies de gedeelde printer op '+esc(server)+'. Ontbreekt hij? Kies Handmatig toevoegen of De printer die ik wil gebruiken, staat niet in de lijst.',
@@ -280,6 +280,13 @@ function connectLaptop(x){
  ])+copy('Windows-adres voor de wizard',windows)+'<small>Dit HTTP-adres is voor IPP in de Windows-wizard. Open CUPSLink in je browser via HTTPS.</small>')+
  panel('macOS',steps(['Systeeminstellingen → Printers en scanners → Voeg printer, scanner of fax toe → IP.','Kies Internet Printing Protocol (IPP). Vul de velden hieronder in en kies Voeg toe.'])+
  copy('Adres',server+':8631')+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name))+
+ panel('Android · standaard afdrukservice',steps([
+  'Verbind je telefoon met de wifi van de printserver. Zoek in Instellingen naar Afdrukken. Zet de standaard afdrukservice aan. Laat DroidPrint tijdens deze test uit.',
+  'Open de standaard afdrukservice. Kies de Epson als die verschijnt. Ontbreekt hij? Kies indien beschikbaar Printer toevoegen → IP-adres en plak het volledige IPP-adres.',
+  'Controleer of A4 beschikbaar is voordat je afdrukt. Bij 57 mm rolpapier controleer je de geselecteerde printer.'
+ ])+copy('Android · volledig IPP-adres',uri)+
+ (x.name===S.epson&&x.shared&&S.status.printers.filter(p=>p.shared).length===1?copy('Als het veld alleen host en poort accepteert',server+':8631'):'')+
+ '<small>IPP is onversleuteld. Gebruik dit alleen op je vertrouwde thuisnetwerk. Controleer in Beheer → Printers → Netwerkdetectie of de telefoon de printergegevens opvraagt. Je kunt ook een PDF uploaden via Printen in CUPSLink.</small>')+
  '<h2>Linux</h2>'+linux+
  '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Open Beheer → Printers → Netwerkdetectie om de aankondiging op de server te controleren. Vermijd gastwifi. Gebruik een handmatig adres als de printer niet verschijnt. De server moet bereikbaar zijn op poort 8631. Gebruik hetzelfde thuisnetwerk.</p>'+
  copy('Windows · controleer in PowerShell','Test-NetConnection '+server+' -Port 8631')+
@@ -334,7 +341,7 @@ function printerCards(p){
     (S.admin?row('Wachtrij verwijderen','De opgeslagen historie blijft behouden.',cmd('Verwijderen','remove')):'')+'</details>'
   return card(title,(problem?alertBox(x.name):'<div class="row">'+state+usb+tag(x.shared?'Gedeeld':'Lokaal','blue')+esc(x.location)+'</div>')+
     (base&&!synced?row('Standaardprinter','CUPSLink en printengine · '+(p.serverDefault===undefined?'Serverstandaard nog niet gecontroleerd.':p.serverDefault?'Op de server is '+esc(p.serverDefault)+' ingesteld.':'Op de server is geen standaard ingesteld.')):'')+
-    row('Laptop → printserver',x.shared?'IPP en IPPS · 8631':'Delen staat uit',cmd('Laptop verbinden','connect'))+
+    row('Apparaat → printserver',x.shared?'IPP en IPPS · 8631':'Delen staat uit',cmd('Apparaat verbinden','connect'))+
     (S.admin?row('Automatisch vindbaar',!x.shared?'Delen staat uit':p.avahi?p.discovery||'Controleer de aankondiging op het lokale netwerk.':'Avahi is niet actief',cmd('Netwerkdetectie','broadcast')):'')+
     (eps?inkControl(p)+inkLevels(p):'')+
     row('Afdrukinstellingen',eps?'CUPSLink en printengine · '+summary()+' · Schaal alleen in CUPSLink':'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
@@ -359,9 +366,11 @@ function broadcastView(x,d){
  (!d.active&&d.installed?'<button id="startBroadcast">Avahi starten en automatisch opstarten</button>':'')+'</div>'+
  (!d.active&&!d.installed?'<p>Installeer Avahi op Ubuntu en controleer daarna opnieuw.</p><code>sudo apt install avahi-daemon</code>':'')+
  (d.active&&d.enabled&&d.shared&&seen?.length===0?'<p>Controleer na 15 seconden opnieuw. Blijft de melding staan? Controleer in Diagnose de CUPS-configuratie en of de server op het netwerk luistert via poort 8631.</p>':'')+
+ '<b>Recente IPP-verzoeken · hele server</b><small>Zoek de printer op je telefoon en kies hier Opnieuw controleren. Vergelijk met het wifi-adres van de telefoon. IPP OK bevestigt een antwoord van de server. Deze lijst toont geen zoekverkeer via mDNS.</small>'+
+ ((d.attempts||[]).map(r=>'<code>'+esc(date(r.ts)+' · '+r.ip+' · '+r.protocol+' '+r.path+' · '+r.result)+'</code>').join('')||'<small>Geen IPP-verzoeken van andere apparaten in de laatste 10 minuten.</small>')+
  '<b>Ontvangst op Fedora controleren</b><code>lpstat -e</code><code>avahi-browse -rt _ipp._tcp</code><code>avahi-browse -rt _ipps._tcp</code>'+
  '<small>Ontbreekt avahi-browse? Installeer op Fedora met sudo dnf install avahi-tools. Zoek in de uitvoer naar de server en rp=printers/'+esc(x.name)+'. IPP en IPPS met dezelfde UUID horen bij één printer. Controleer met lpstat -v welke wachtrijen op de laptop zijn opgeslagen.</small>'+
- '<small>Niets gevonden? Controleer of beide apparaten op hetzelfde lokale netwerk zitten, zonder gastisolatie. Controleer mDNS via UDP 5353 en printen via TCP 8631. Gebruik anders het vaste IPP-adres bij Laptop verbinden.</small>'
+ '<small>Niets gevonden? Controleer of beide apparaten op hetzelfde lokale netwerk zitten, zonder gastisolatie. Controleer mDNS via UDP 5353 en printen via TCP 8631. Gebruik anders het vaste IPP-adres bij Apparaat verbinden.</small>'
 }
 async function broadcastDialog(x){
  modal.innerHTML='<div class="bar"><h2 class="grow">Netwerkdetectie</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard" id="broadcastBody"></div>'
@@ -532,7 +541,7 @@ function render(){
  h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+(problem?'':S.printer===S.epson?tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn'):tag(p.device,'blue'))+'<h2>'+esc(p.printers?.find(x=>x.name===S.printer)?.info||S.printer)+'</h2><p class="sub">'+(problem?'Bekijk de melding hierboven voor de afdrukstatus.':S.printer!==S.epson?esc(p.info||'CUPS-printer'):(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.')))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',problem?'Controle nodig':p.device||'—'],['CUPS-invoer',p.ready?'Open':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+(S.printer===S.epson?inkControl(p)+inkLevels(p):'')+'</section>'
  if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.error||p.config||'Avahi niet actief'),p.error||!p.config?'Bekijk de diagnose voor meer informatie':'Bij Diagnose kun je dit herstellen.',btn('Diagnose','go(4)')))
  const selected=p.printers?.findIndex(x=>x.name===S.printer)
- if(selected>=0)h+=row('Laptop verbinden',p.printers[selected].shared?esc(p.printers[selected].info||S.printer):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
+ if(selected>=0)h+=row('Apparaat verbinden',p.printers[selected].shared?esc(p.printers[selected].info||S.printer):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
  const recent=combined.slice(0,5).map(j=>{
   const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
   return row(esc(j.name),esc(queueLabel(physicalQueue(j.queue)))+' · '+esc(origin)+(j.created?' · '+date(j.created):''),jobTag(j.state))
@@ -555,12 +564,12 @@ function render(){
   h+=card('CUPSLink Printserver',row('Beheer en printen · 8631',esc(host)+' · HTTPS, IPP en IPPS'+(p.interface?' · '+esc(p.interface):'')+(p.network?' · '+esc(p.network):''),tag(p.cups?'Printengine bereikbaar':'Controleer CUPS',p.cups?'blue':'warn'))+
       row('Netwerkdetectie',esc(p.discovery||'Wacht op de eerste controle…'))+
       row('Wie kan printen?', 'Alle apparaten op dit lokale IPv4-subnet kunnen zonder webaccount naar gedeelde printers printen. IPP is onversleuteld. Gebruik IPPS als je apparaat het certificaat vertrouwt.')+
-      '<details class="diagnose"><summary>Apparaten overzetten van 631</summary><p>Gebruik Laptop verbinden bij je printer. Vervang op bestaande apparaten het poortnummer in het vaste IPP-adres door 8631. Controleer eerst of er nog opdrachten in de oude wachtrij staan. Bij automatische detectie kun je opnieuw zoeken.</p></details>')
+      '<details class="diagnose"><summary>Apparaten overzetten van 631</summary><p>Gebruik Apparaat verbinden bij je printer. Vervang op bestaande apparaten het poortnummer in het vaste IPP-adres door 8631. Controleer eerst of er nog opdrachten in de oude wachtrij staan. Bij automatische detectie kun je opnieuw zoeken.</p></details>')
  }
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.7','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.8','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}

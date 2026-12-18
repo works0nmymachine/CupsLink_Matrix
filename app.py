@@ -735,8 +735,10 @@ def printer_admin(req:Request,data:dict):
                 event(d,'Printernaam bevestigd door CUPS · '+label)
         return True
     if op=='broadcast-info':
+        from ipp_bridge import recent
         info=printer_command({'op':op,'name':name})
         with db() as d: info['enabled']=get(d,'announce',os.getenv('PRINT_ANNOUNCE','1'))=='1'
+        info['attempts']=[r for r in list(recent) if now()-r['ts']<=600][:8]
         info['protocols']='IPP en IPPS · 8631'
         info['browsing']=info['enabled']
         info['queues']=[x['name'] for x in status.get('printers',[]) if x.get('shared')]
