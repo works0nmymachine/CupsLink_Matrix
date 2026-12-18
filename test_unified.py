@@ -184,8 +184,17 @@ class Config(unittest.TestCase):
         name,txt=unified.records(q,attrs,'matrix','192.168.2.24')
         self.assertEqual(name,'Epson thuis @ matrix')
         self.assertIn('rp=printers/Epson',txt)
+        self.assertIn('printer-type=0x2',txt)
+        q['printerType']=0x100C
+        _,txt=unified.records(q,attrs,'matrix','192.168.2.24')
+        self.assertIn('printer-type=0x100E',txt)
+        attrs['printer-type']=0x100E
+        _,txt=unified.records(q,attrs,'matrix','192.168.2.24')
+        self.assertEqual(txt.count('printer-type=0x100E'),1)
         self.assertNotIn('Old',str(txt))
         group=Mock()
         unified.publish(group,2,[(name,txt)])
         self.assertEqual([x.args[4] for x in group.AddService.call_args_list],['_ipp._tcp','_ipps._tcp'])
         self.assertTrue(all(x.args[7]==8631 for x in group.AddService.call_args_list))
+        for call in group.AddService.call_args_list:
+            self.assertIn(b'printer-type=0x100E',[bytes(v) for v in call.args[8]])

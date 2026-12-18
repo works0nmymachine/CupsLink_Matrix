@@ -419,7 +419,7 @@ def printers(c):
     queues=c.getPrinters()
     # pycups can include CUPS classes in getPrinters. Collapse only our verified aliases.
     managed={alias for name,alias in links.items() if name in queues and classes.get(alias)==[name]}
-    return [dict(name=k,alias=links.get(k,''),aliasActive=bool(k in links and classes.get(links[k])==[k]),location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(queues.items()) if k not in managed]
+    return [dict(name=k,printerType=v.get('printer-type',0),alias=links.get(k,''),aliasActive=bool(k in links and classes.get(links[k])==[k]),location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(queues.items()) if k not in managed]
 
 @app.on_event("startup")
 def start():

@@ -18,6 +18,8 @@ log=logging.getLogger('uvicorn.error')
 def short(s,limit):
     return str(s).encode('utf-8')[:limit].decode('utf-8','ignore')
 
+CUPS_PRINTER_REMOTE=0x0002
+
 def records(q,attrs,host,address):
     # Based on the fields published by scheduler/dirsvc.c in OpenPrinting CUPS.
     # Only announce formats and capabilities reported by the real queue.
@@ -33,6 +35,12 @@ def records(q,attrs,host,address):
          'Color='+('T' if attrs.get('color-supported') else 'F'),
          'Duplex='+('T' if 'two-sided-long-edge' in attrs.get('sides-supported',[]) else 'F'),
          'adminurl=https://'+address+':8631/']
+    # Match scheduler/dirsvc.c. cups-filters' driverless backend excludes
+    # remote CUPS queues by the presence of printer-type in DNS-SD TXT.
+    kind=attrs.get('printer-type')
+    if not isinstance(kind,int): kind=q.get('printerType',0)
+    if not isinstance(kind,int): kind=0
+    txt.append('printer-type=0x%X'%((kind | CUPS_PRINTER_REMOTE) & 0xffffffff))
     if attrs.get('printer-uuid'): txt.append('UUID='+attrs['printer-uuid'].removeprefix('urn:uuid:'))
     urf=attrs.get('urf-supported')
     if urf: txt.append('URF='+(','.join(urf) if isinstance(urf,(tuple,list)) else urf))

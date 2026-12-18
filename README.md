@@ -1,4 +1,4 @@
-# CUPSLink 0.2.3
+# CUPSLink 0.2.4
 
 ## Eén netwerkpoort voor Matrix
 
@@ -59,6 +59,10 @@ Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfil
 
 Open **Beheer → Printers → Netwerkdetectie**. Zet aankondigen aan en controleer na 15 seconden opnieuw. Avahi gebruikt UDP 5353 op de gekozen LAN-interface. Controleer op Matrix met `ippfind -T 5 _ipp._tcp --local --print` of het printerpad op 8631 staat. Controleer op Fedora met `avahi-browse -rt _ipp._tcp` en `getent hosts matrix.local` of de laptop de aankondiging ontvangt en de naam kan opzoeken. Gebruik bij een time-out het vaste adres hierboven. Gastwifi of geblokkeerd multicastverkeer kan de detectie verhinderen.
 
+### Dezelfde printer meermaals in Fedora
+
+CUPSLink vermeldt op IPP en IPPS hetzelfde printerpad, de UUID indien beschikbaar en het CUPS-veld `printer-type`. De [driverless-backend](https://github.com/OpenPrinting/cups-filters/blob/master/utils/driverless.c) kan daarmee een gedeelde wachtrij herkennen. Controleer met `avahi-browse -rt _ipp._tcp` en `avahi-browse -rt _ipps._tcp` op de laptop. Meerdere regels voor wifi, ethernet en beide protocollen zijn normaal. Een oude naam met een time-out kan uit de lokale cache komen. Sluit de printerinstellingen en herstart zo nodig Avahi op de laptop met `sudo systemctl restart avahi-daemon`. Dit onderbreekt lokale netwerkdetectie kort. Controleer met `lpstat -v` welke wachtrijen lokaal zijn opgeslagen. Controleer lopende taken met `lpstat -o` en test eerst de gewenste wachtrij voordat je duplicaten verwijdert.
+
 ## Afdrukstatus
 
 Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij een mislukte meting blijft de laatste fout zichtbaar met de meettijd. Controleer de printer, verhelp de fout en kies **Inkt opnieuw uitlezen**. Controleer de wachtrij voordat je een bestand opnieuw verstuurt.
@@ -93,7 +97,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.3 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.4 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.
