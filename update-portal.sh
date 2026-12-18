@@ -128,5 +128,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.6 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.7 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

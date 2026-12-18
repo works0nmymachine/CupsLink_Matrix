@@ -578,6 +578,49 @@ class TestQueue(unittest.TestCase):
             self.assertNotIn('Maart 2026.pdf',str(state))
             self.assertEqual(state['remote'][0]['name'],'Privé')
 
+    def test_cancel_network_job(self):
+        import admin
+        from unittest.mock import Mock,patch
+        c=Mock()
+        jobs={n:{'job-id':n,'job-printer-uri':'ipp://localhost/printers/Epson',
+                 'time-at-creation':n+10,'job-state':state} for n,state in [(143,5),(144,3)]}
+        c.getJobAttributes.side_effect=lambda n:jobs[n]
+        c.getJobs.side_effect=lambda **kw:jobs
+        c.cancelJob.side_effect=lambda n,**kw:jobs[n].update({'job-state':7})
+        def command(data):
+            self.assertEqual(data['op'],'cancel-network')
+            return admin.cancel_network_job(c,{'Epson':{}},data['name'],data)
+        with patch.object(app,'demo',False),patch.object(app,'remote',[]),patch.dict(app.status,printers=[dict(name='Epson')]),patch.object(app,'connection',return_value=c),patch.object(app,'printer_command',side_effect=command) as cmd:
+            post=lambda **extra:self.client.post('/action',json={'a':'cancel-network','queue':'Epson','id':143,'created':153,**extra})
+            self.assertTrue(self.act('queue-refresh').json()['refreshed'])
+            self.assertEqual(post(created=999).status_code,409)
+            self.assertEqual(post(queue='Laser').status_code,409)
+            self.assertEqual(post(id=True).status_code,400)
+            cmd.assert_not_called()
+            self.assertTrue(post().json()['cancelled'])
+            c.cancelJob.assert_called_once_with(143,purge_job=False)
+            view=self.client.get('/state').json()
+            self.assertEqual([j['id'] for j in view['remote']],[144])
+            self.assertEqual(view['archive'][0]['state'],'Geannuleerd')
+            self.assertEqual(post().status_code,409)
+            self.act('guest')
+            self.client.post('/logout',json={})
+            self.assertEqual(post(id=144,created=154).status_code,403)
+            cmd.assert_called_once()
+            self.assertEqual(jobs[144]['job-state'],3)
+            c.printFile.assert_not_called()
+
+    def test_cancel_network_rechecks_cups(self):
+        import admin
+        from unittest.mock import Mock
+        c=Mock()
+        job={'job-id':143,'job-printer-uri':'ipp://localhost/printers/Epson','job-state':5,'time-at-creation':101}
+        for change in [{'job-id':144},{'job-state':9},{'time-at-creation':100},{'job-name':'CL-'+'a'*32},{'job-printer-uri':'ipp://localhost/printers/Laser'}]:
+            c.getJobAttributes.return_value={**job,**change}
+            with self.assertRaises(ValueError):
+                admin.cancel_network_job(c,{'Epson':{}},'Epson',dict(id=143,created=101))
+        c.cancelJob.assert_not_called()
+
     def test_guest(self):
         self.act('guest')
         self.client.post('/logout',json={})

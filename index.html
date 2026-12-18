@@ -52,6 +52,7 @@ dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;b
 .tag.jobState.sent{background:#6641aa;color:#fff}.dark .tag.jobState.sent{background:#d3baff;color:#111827}
 .tag.jobState.paused{background:#ffcf54;color:#172033}.dark .tag.jobState.paused{background:#ffcf54;color:#111827}
 .tag.jobState.waiting{background:#d9ebff;color:#172033}.dark .tag.jobState.waiting{background:#b6dafe;color:#111827}
+.tabs .refreshQueue{margin-left:auto;color:var(--blue)}.tools .cancelNetwork{color:var(--red);border-color:currentColor}
 </style>
 <aside id="nav"></aside><main id="main"></main><dialog id="modal"></dialog><div hidden id="toast"></div>
 <script>
@@ -95,7 +96,10 @@ function printProblem(q){
  if(fault){
   reasons.push((stale?'Laatste fout'+(reading.checked?' op '+date(reading.checked):'')+' · ':'')+fault+'.')
   if(!stale&&reading.black)reasons.push('Bij een wachtende opdracht kun je ‘Toch in zwart-wit’ proberen als de Epson dit toestaat.')
-  if(stale)reasons.push(p.inkReading||p.inkPending?'Nieuwe meting bezig. Herstel is nog niet bevestigd.':'Controleer de printer en lees de inkt opnieuw uit.')
+  if(stale){
+   const busyJobs=(S.remote||[]).filter(j=>j.queue===q&&['Wacht','Verwerken'].includes(j.state))
+   reasons.push(busyJobs.length?'De inkt kan pas worden uitgelezen als de printer vrij is. Controleer de actieve opdrachten '+busyJobs.map(j=>'#'+j.id).join(', ')+'.':p.inkReading?'Nieuwe meting bezig.':p.inkPending?'De inktmeting wacht op een vrije printer.':'Controleer de printer en lees de inkt opnieuw uit.')
+  }
  }else if(eps&&p.usb&&(p.blocked||p.why&&!p.inkReading&&!p.inkPending)){
   reasons.push('De printer geeft geen actuele status. Controleer het scherm en lees de inkt opnieuw uit.')
  }
@@ -504,7 +508,7 @@ function render(){
  let p=S.status,active=S.jobs.filter(j=>![...finished,'Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>finished.includes(j.state)).reverse()
  $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
  let tabs={2:[[2,'Actief'],[3,'Historie']],5:[[6,'Printers'],[4,'Diagnose'],[5,'Instellingen']]}[group(page)]
- let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+'</div>':'')
+ let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+(group(page)===2?refreshButton():'')+'</div>':'')
  if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Log in voor de geïmporteerde CUPS-historie en beheerfuncties.',btn('Inloggen','login()','primary')))
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
@@ -516,7 +520,7 @@ function render(){
  const incoming=S.remote.filter(j=>!finished.includes(j.state)&&!active.some(local=>local.cid===j.id))
  const network=incoming.filter(j=>page===0||visibleQueue(j))
  if(page===2)active=active.filter(visibleQueue)
- const networkCard=card('Netwerkopdrachten · '+network.length,network.map(remoteRow).join('')||row('Geen actieve netwerkopdrachten','Controleer de historie voor afgeronde taken en de wachtrij op het verzendende apparaat.'))
+ const networkCard=card('Netwerkopdrachten · '+network.length,network.map(remoteRow).join('')||row('Geen actieve netwerkopdrachten','Controleer de historie voor afgeronde taken en de wachtrij op het verzendende apparaat.'),page===0?refreshButton():'')
  if((page===2||page===3)&&queueFilter){
   const hidden=[...incoming,...S.jobs.filter(j=>!finished.includes(j.state)&&j.state!=='Concept')].filter(j=>!visibleQueue(j)).length
   if(hidden)h+=row('Andere printers · '+hidden+' actief','Het printerfilter verbergt opdrachten.',btn('Alle printers', "queueFilter='';render()"))
@@ -556,16 +560,42 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.6','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.7','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
 }
 function group(i){return {3:2,4:5,6:5}[i]??i}
 function matches(j){return [j.name,j.queue,queueLabel(physicalQueue(j.queue)),j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
+let queueBusy=false
+function refreshButton(){
+ return queueBusy?'<button disabled class="refreshQueue">Bezig…</button>':btn('Verversen','syncQueue()','refreshQueue')
+}
+async function syncQueue(id,created){
+ if(queueBusy)return
+ let data={a:'queue-refresh'}
+ if(id!==undefined){
+  const job=S.remote.find(j=>j.id===id&&j.created===created)
+  if(!job||!S.admin)return
+  const another=S.remote.some(j=>j.id!==id&&j.queue===job.queue&&j.state==='Wacht')
+  if(!confirm('CUPS #'+id+' · '+job.name+' op '+queueLabel(job.queue)+' annuleren?'+(another?' De volgende wachtende opdracht kan daarna starten.':'')+' Reeds verzonden pagina’s kunnen nog worden afgedrukt.'))return
+  data={a:'cancel-network',id,created,queue:job.queue}
+ }
+ queueBusy=true;render()
+ try{
+  const result=await api('action',data)
+  await refresh()
+  if(!result.refreshed||S?.status.lost)toast('Controleer de status met Verversen.')
+  else if(id===undefined)toast('Wachtrij vernieuwd')
+  else toast('CUPS #'+id+(result.cancelled?' geannuleerd':' · annulering aangevraagd'))
+ }catch(e){toast(e.message)}
+ finally{queueBusy=false;if(S)render()}
+}
 function remoteRow(j){
  const info=[queueLabel(physicalQueue(j.queue)),(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
- return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),jobTag(j.state))
+ const active=S.admin&&!j.source&&Number.isSafeInteger(j.id)&&Number.isSafeInteger(j.created)&&j.created>0&&['Wacht','Vastgehouden','Verwerken','Gestopt'].includes(j.state)
+ const cancel=active&&!queueBusy?btn('Annuleren','syncQueue('+j.id+','+j.created+')','cancelNetwork'):''
+ return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),'<div class="tools">'+jobTag(j.state)+cancel+'</div>')
 }
 async function upload(files){
  if(busy)return

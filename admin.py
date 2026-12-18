@@ -125,6 +125,19 @@ def broadcast(c,current,name,data):
     if result.returncode: raise ValueError((result.stderr or 'Wijziging mislukt. Controleer Diagnose.')[:350])
     return True
 
+def cancel_network_job(c,current,name,data):
+    cid,created=data.get('id'),data.get('created')
+    if name not in current or any(type(v) is not int or v<=0 for v in (cid,created)):
+        raise ValueError('Controleer de printer en het opdrachtnummer.')
+    job=c.getJobAttributes(cid)
+    path=unquote(urlsplit(job.get('job-printer-uri') or '').path).rstrip('/')
+    if (path.casefold()!=('/printers/'+name).casefold() or job.get('job-id',cid)!=cid
+            or job.get('time-at-creation')!=created or job.get('job-state') not in (3,4,5,6)
+            or re.fullmatch('CL-[0-9a-f]{32}',str(job.get('job-name','')))):
+        raise ValueError('Opdracht gewijzigd of al afgerond. Ververs de wachtrij.')
+    c.cancelJob(cid,purge_job=False)
+    return True
+
 def manage(data):
     import cups,fcntl
     op=data['op']
@@ -137,6 +150,7 @@ def manage(data):
         fcntl.flock(f,fcntl.LOCK_EX)
         c=cups.Connection(host='/run/cups/cups.sock')
         current=c.getPrinters()
+        if op=='cancel-network': return cancel_network_job(c,current,name,data)
         if op in ('broadcast-info','broadcast-start'): return broadcast(c,current,name,data)
         if op in ('names','default'):
             if name not in current or name in c.getClasses():

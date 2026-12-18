@@ -139,3 +139,25 @@ printerForm(device,'edit')
 assert(modal.innerHTML.includes('value="Epson thuis"'))
 assert(typeof copyField==='function')
 `,{...sandbox,assert})
+async function testNetworkControls(){
+ const requests=[],questions=[]
+ const code=script.split('refresh();setInterval')[0]+
+ `S={admin:true,printer:'Epson',epson:'Epson',jobs:[],archive:[],events:[],status:{printers:[{name:'Epson'}],usb:'on',ready:true,cups:true,space:8000,last:{checked:1,error:'Cyaan'}},remote:[{queue:'Epson',id:143,created:10,state:'Verwerken',name:'Privé'},{queue:'Epson',id:144,created:11,state:'Wacht',name:'Test Page'}]}
+ api=submit;refresh=async()=>{};toast=()=>{}
+ for(const p of [0,2,3]){
+  go(p)
+  assert(main.innerHTML.includes('Verversen'))
+  assert(main.innerHTML.includes('syncQueue(143,10)'))
+  assert(main.innerHTML.includes('syncQueue(144,11)'))
+ }
+ assert(!remoteRow({...S.remote[0],source:'CUPS',state:'Geannuleerd'}).includes('Annuleren'))
+ ;(async()=>{await syncQueue(143,10);await syncQueue();S.admin=false;go(2);assert(!main.innerHTML.includes('cancelNetwork'))})()`
+ await vm.runInNewContext(code,{...sandbox,assert,confirm:s=>{questions.push(s);return true},submit:async(path,d)=>{requests.push(d);return {refreshed:true}}})
+ assert(questions[0].includes('#143')&&questions[0].includes('volgende'))
+ assert.equal(requests.length,2)
+ assert.equal(requests[0].id,143)
+ assert.equal(requests[0].a,'cancel-network')
+ assert.equal(requests[1].a,'queue-refresh')
+ console.log('Netwerkopdrachten OK')
+}
+testNetworkControls().catch(err=>{console.error(err);process.exitCode=1})

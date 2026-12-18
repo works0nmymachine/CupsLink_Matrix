@@ -386,6 +386,48 @@ def clean():
         for path in root.glob('*.pdf'):
             if path.stem not in tokens: path.unlink(missing_ok=True)
 
+queue_lock=threading.RLock()
+
+def poll_queue(c,names,previous=None):
+    # Manual and background reads must not publish snapshots out of order.
+    with queue_lock:
+        jobs=read_jobs(c)
+        update_remote(jobs)
+        terminal={k for k,j in jobs.items() if j.get('job-state') in (7,8,9)}
+        if terminal!=previous:
+            try:
+                status['archiveCount']=archive_jobs(jobs,names)
+                status['archiveError']=''
+            except Exception as exc:
+                status['archiveError']=str(exc)
+                terminal=None
+        return jobs,terminal
+
+def queue_action(data):
+    cancel=data['a']=='cancel-network'
+    if demo:
+        if cancel: raise HTTPException(409,'Annuleren is uitgeschakeld in de demo.')
+        return {'refreshed':True}
+    with queue_lock:
+        names={p['name'] for p in status.get('printers',[])}
+        if cancel:
+            cid,created,q=data.get('id'),data.get('created'),data.get('queue')
+            if type(cid) is not int or type(created) is not int or not isinstance(q,str) or cid<=0 or created<=0:
+                raise HTTPException(400,'Ongeldige opdracht.')
+            if q not in names or not any(r['id']==cid and r['created']==created and r['queue']==q for r in remote):
+                raise HTTPException(409,'Opdracht niet meer actief. Ververs de wachtrij.')
+            with db() as d:
+                if d.execute("SELECT 1 FROM jobs WHERE cid=? AND state IN ('Bij CUPS','Overdracht','Controle')",(cid,)).fetchone():
+                    raise HTTPException(409,'Gebruik de knop bij de CUPSLink-opdracht.')
+            printer_command(dict(op='cancel-network',name=q,id=cid,created=created))
+            with db() as d: event(d,f'Annulering aangevraagd · CUPS #{cid} · {q}')
+        try:
+            jobs,_=poll_queue(connection(),names)
+        except Exception as exc:
+            if cancel: return {'refreshed':False,'cancelled':False}
+            raise HTTPException(503,'CUPS reageert niet. De vorige lijst blijft zichtbaar.') from exc
+        return dict(refreshed=True,cancelled=cancel and jobs.get(cid,{}).get('job-state')==7)
+
 def worker():
     global printer
     previous=None
@@ -413,17 +455,7 @@ def worker():
             aliases={x['alias']:x['name'] for x in status['printers'] if x.get('aliasActive')}
             with lock:
                 if printer in aliases: printer=aliases[printer]
-            jobs=read_jobs(c)
-            update_remote(jobs)
-            # A quick remote test page may already be finished at the first poll.
-            terminal={k for k,j in jobs.items() if j.get('job-state') in (7,8,9)}
-            if n%6==1 or terminal!=archived_ids:
-                try:
-                    status['archiveCount']=archive_jobs(jobs,names)
-                    archived_ids=terminal
-                    status['archiveError']=''
-                except Exception as exc:
-                    status['archiveError']=str(exc)
+            jobs,archived_ids=poll_queue(c,names,None if n%6==1 else archived_ids)
             with db() as d:
                 targets={r[0] for r in d.execute("SELECT DISTINCT queue FROM jobs WHERE state IN ('Wacht','Bij CUPS','Controle','Overdracht')")}
             targets.update([printer,epson])
@@ -751,7 +783,8 @@ def set_job_options(d,r,data):
 @app.post('/action')
 def act(req:Request,data:dict):
     a=data.get('a')
-    if a not in ('batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a not in ('queue-refresh','batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
+    if a=='queue-refresh' or a=='cancel-network': return queue_action(data)
     if a=='ink-refresh':
         with lock:
             if not status.get('usb'): raise HTTPException(409,'Epson niet via USB verbonden')
