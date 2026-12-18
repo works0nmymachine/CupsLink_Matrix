@@ -104,3 +104,16 @@ const html=broadcastView(x,d)
 assert(html.includes('Aankondiging op de server gevonden')&&!html.includes('<test>'))
 assert(html.includes('avahi-browse')&&html.includes('Aankondigen uitzetten'))
 assert(broadcastView(x,{...d,active:false,installed:true,announcements:null}).includes('Avahi starten'))`,{...sandbox,assert})
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`S={admin:true,printer:'Epson',epson:'Epson',jobs:[],archive:[],events:[],status:{printers:[{name:'Epson',alias:'Home',aliasActive:true},{name:'Laser'}],usb:'on',ready:true,cups:true,avahi:true,space:8000},remote:[{queue:'Home',id:140,state:'Verwerken',name:'Test Page'}]}
+go(0);assert(main.innerHTML.includes('Test Page'))
+go(2);queueFilter='Epson';go(3)
+assert(main.innerHTML.includes('Nu actief · 1')&&main.innerHTML.includes('Test Page'))
+assert(!main.innerHTML.includes('value="Home"'))
+queueFilter='Laser';render()
+assert(main.innerHTML.includes('Andere printers · 1 actief')&&!main.innerHTML.includes('Test Page'))`,{...sandbox,assert})
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`for(const [state,tone] of Object.entries({Geannuleerd:'cancelled',Voltooid:'done','Niet geprint':'failed',Mislukt:'failed',Controle:'paused',Verwerken:'running',Verstuurd:'sent',Wacht:'waiting'})){
+ assert(jobTag(state).includes('jobState '+tone+'">'+state+'<'))
+ assert(remoteRow({id:42,state}).includes('jobState '+tone))
+}`,{...sandbox,assert})

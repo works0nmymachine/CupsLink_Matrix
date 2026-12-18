@@ -44,6 +44,14 @@ dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;b
 .printAlert{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin:12px 0;border-radius:10px;background:#ffeded;color:#931b23;border:1px solid #ee9b9f;border-left:5px solid #c41d29}
 .printAlert strong{display:block;font-size:16px;line-height:1.35}.printAlert p{margin:4px 0 0}.printAlert svg{flex:none;width:24px;height:24px;stroke-width:2}.printAlert button{margin-top:9px;color:inherit;border-color:currentColor;background:transparent}.card>.printAlert{margin:0;border-radius:0;border-width:1px 0 1px 5px}
 .dark .printAlert{background:#481e29;border-color:#ef6470;color:#ffced0}.dark .printAlert strong{color:#fff1f1}
+.tag.jobState{font-weight:700;line-height:1.4}
+.tag.jobState.done{background:#087348;color:#fff}.dark .tag.jobState.done{background:#85edbd;color:#111827}
+.tag.jobState.failed{background:#be2034;color:#fff}.dark .tag.jobState.failed{background:#ff9caa;color:#111827}
+.tag.jobState.cancelled{background:#536072;color:#fff}.dark .tag.jobState.cancelled{background:#c1cbd9;color:#111827}
+.tag.jobState.running{background:#1558bb;color:#fff}.dark .tag.jobState.running{background:#99caff;color:#111827}
+.tag.jobState.sent{background:#6641aa;color:#fff}.dark .tag.jobState.sent{background:#d3baff;color:#111827}
+.tag.jobState.paused{background:#ffcf54;color:#172033}.dark .tag.jobState.paused{background:#ffcf54;color:#111827}
+.tag.jobState.waiting{background:#d9ebff;color:#172033}.dark .tag.jobState.waiting{background:#b6dafe;color:#111827}
 </style>
 <aside id="nav"></aside><main id="main"></main><dialog id="modal"></dialog><div hidden id="toast"></div>
 <script>
@@ -55,6 +63,12 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const btn=(label,fn,cls='')=>'<button class="'+cls+'" onclick="'+fn+'">'+label+'</button>'
 const date=t=>new Date(t*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
 const tag=(s,c='')=>'<span class="tag '+c+'">'+esc(s)+'</span>'
+function jobTag(state){
+ const color={Voltooid:'done',Mislukt:'failed','Niet geprint':'failed',Gestopt:'failed',
+  Geannuleerd:'cancelled',Concept:'cancelled',Verwerken:'running','Bij CUPS':'running',Overdracht:'running',
+  Verstuurd:'sent',Wacht:'waiting','Wacht op printer':'paused',Controle:'paused',Gepauzeerd:'paused',Vastgehouden:'paused'}
+ return tag(state,'jobState '+(color[state]||'paused'))
+}
 const inkColors={'Zwart':'#3b4350','Blauw (cyaan)':'#00a5dc','Rood (magenta)':'#dc2a86','Geel':'#f3c800'}
 function printProblem(q){
  const p=S.status,eps=q===S.epson,selected=q===S.printer
@@ -176,15 +190,18 @@ function queueLabel(q){
  const p=S.status.printers?.find(x=>x.name===q)
  return p?.info&&p.info!==q?p.info+' · '+q:q||'Onbekend'
 }
+function physicalQueue(q){
+ return S.status.printers?.find(x=>x.aliasActive&&x.alias===q)?.name||q
+}
 function picker(id,selected,filter=false){
  const list=S.status.printers||[]
  const names=new Set([S.printer,...list.map(x=>x.name),selected])
- if(filter)for(const j of [...S.jobs,...(S.archive||[]),...S.remote])names.add(j.queue)
+ if(filter)for(const j of [...S.jobs,...(S.archive||[]),...S.remote])names.add(physicalQueue(j.queue))
  let change=filter?'queueFilter=this.value;render()':id==='destination'?'optionsChanged()':id==='defaultPrinter'?"printChoice='';action('queue',0,{v:this.value})":'printChoice=this.value;this.blur();render()'
  return '<label style="margin:10px 0">'+(id==='defaultPrinter'?'Standaardprinter':'Printer')+'<select id="'+id+'" onchange="'+change+'">'+(filter?'<option value="">Alle printers</option>':'')+
  [...names].filter(Boolean).map(q=>'<option value="'+esc(q)+'"'+(q===selected?' selected':'')+'>'+esc(queueLabel(q))+(q===S.printer?' (standaard)':'')+(!filter&&!list.some(p=>p.name===q)?' · niet beschikbaar':'')+'</option>').join('')+'</select></label>'
 }
-function visibleQueue(j){return !queueFilter||j.queue===queueFilter}
+function visibleQueue(j){return !queueFilter||physicalQueue(j.queue)===queueFilter}
 function job(j){
  let i=j.id,s=j.state,w=['Wacht','Gepauzeerd'].includes(s),draft=s==='Concept',b=''
  if(w||draft)b=btn(draft?'Printopties':'Aanpassen','edit('+i+')',draft?'primary':'')
@@ -197,7 +214,7 @@ function job(j){
  if(finished.includes(s)&&j.available)b+=jobBtn('Opnieuw','copy',i)
  if(j.available&&!draft)b+=btn('PDF',"window.open('/pdf/"+i+"','_blank','noopener')")
  let label=s==='Wacht'&&printProblem(j.queue)?'Wacht op printer':s
- return row(esc(j.name),esc(j.queue)+' · CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),tag(label,s==='Voltooid'?'':s==='Bij CUPS'||draft?'blue':'warn')+'<div class="tools">'+b+'</div>')
+ return row(esc(j.name),esc(j.queue)+' · CUPSLink #'+i+' · '+date(j.created)+' · '+j.pages+' pag.'+(j.cid?' · CUPS #'+j.cid:'')+' '+esc(j.detail),jobTag(label)+'<div class="tools">'+b+'</div>')
 }
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 const openPanels=new Set()
@@ -319,6 +336,7 @@ function printerCards(p){
     (eps?row('Inkt uitlezen lukt niet?','Wacht tot de Epson klaar is en kies Inkt opnieuw uitlezen. Blijft de melding staan? Controleer of er geen taak loopt, zet de printer uit en aan en wacht 40 seconden. Bekijk daarna de USB-meldingen in Diagnose.'):'')+
     (S.admin?row('Wachtrij verwijderen','De opgeslagen historie blijft behouden.',cmd('Verwijderen','remove')):'')+'</details>'
   return card(title,(problem?alertBox(x.name):'<div class="row">'+state+usb+tag(x.shared?'Gedeeld':'Lokaal','blue')+esc(x.location)+'</div>')+
+    (x.aliasActive?row('Extra netwerkvermelding',esc(x.alias)+' verwijst naar deze printer. Apparaten kunnen beide namen tonen. Gebruik bij het toevoegen de vermelding met het printericoon.'):'')+
     row('Laptop → printserver',x.shared?esc(clientAddress(x,false).uri):'Delen staat uit',cmd('Laptop verbinden','connect'))+
     (S.admin?row('Automatisch vindbaar',!x.shared?'Delen staat uit':p.avahi?'Controleer de aankondiging op het lokale netwerk.':'Avahi is niet actief',cmd('Netwerkdetectie','broadcast')):'')+
     (eps?inkControl(p)+inkLevels(p):'')+
@@ -501,7 +519,14 @@ function render(){
  if(page!==6||!p.printers?.some(x=>x.name===focusQueue))h+=alertBox(focusQueue)
  if(p.stuck&&S.admin&&page===4)h+=row('Vastgelopen taak','Controleer de afdruk voordat je CUPS herstart.',jobBtn('Herstart CUPS','cups',0))
  if(page===2||page===3)h+=picker('queueFilter',queueFilter,true)
+ const incoming=S.remote.filter(j=>!finished.includes(j.state)&&!active.some(local=>local.cid===j.id))
+ const network=incoming.filter(j=>page===0||visibleQueue(j))
  if(page===2)active=active.filter(visibleQueue)
+ const networkCard=card('Actief bij CUPS · '+network.length,network.map(remoteRow).join('')||row('Geen actieve netwerkopdrachten','Controleer de historie voor afgeronde taken en de wachtrij op het verzendende apparaat.'))
+ if((page===2||page===3)&&queueFilter){
+  const hidden=[...incoming,...S.jobs.filter(j=>!finished.includes(j.state)&&j.state!=='Concept')].filter(j=>!visibleQueue(j)).length
+  if(hidden)h+=row('Andere printers · '+hidden+' actief','Het printerfilter verbergt opdrachten.',btn('Alle printers', "queueFilter='';render()"))
+ }
  const queue=card('Lokale wachtrij · '+active.length,active.map(job).join('')||row('Geen actieve opdrachten','Nieuwe bestanden verschijnen hier.'),page===0?btn('Alles bekijken','go(2)'):S.admin?jobBtn(S.pause?'Hervatten':'Pauzeren','pause',0):'')
  const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>'<div class="event"><time>'+date(x.ts)+'</time><span>'+esc(x.msg)+'</span></div>').join('')||row('Nog geen gebeurtenissen',''),S.events.length?btn('Kopiëren','copyText(eventText())'):'')
  const combined=(page===0||page===3)?[...history,...(S.admin?S.archive||[]:[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)):[]
@@ -512,15 +537,17 @@ function render(){
  if(selected>=0)h+=row('Laptop verbinden',p.printers[selected].shared?esc(clientAddress(p.printers[selected],false).uri):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
  const recent=combined.slice(0,5).map(j=>{
   const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
-  return row(esc(j.name),esc(j.queue)+' · '+esc(origin)+(j.created?' · '+date(j.created):''),tag(j.state,j.state==='Voltooid'?'':j.state==='Verstuurd'?'blue':'warn'))
+  return row(esc(j.name),esc(j.queue)+' · '+esc(origin)+(j.created?' · '+date(j.created):''),jobTag(j.state))
  }).join('')
- h+=queue+card((S.admin?'Printhistorie':'Lokale historie')+' · '+combined.length,recent||row('Nog geen afgeronde opdrachten',''),btn('Alle bekijken','go(3)'))+events(8)
+ h+=queue+(network.length?networkCard:'')+card((S.admin?'Printhistorie':'Lokale historie')+' · '+combined.length,recent||row('Nog geen afgeronde opdrachten',''),btn('Alle bekijken','go(3)'))+events(8)
  }
  if(page===1)h+=picker('printChoice',printChoice||S.printer)+(problem&&p.space>=512&&!p.lost?'<p>Je kunt nog opdrachten in de wachtrij zetten. Controleer de wachtrij voordat je opnieuw print.</p>':'')+'<label class="drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files)">'+icon(8)+'<h2>'+(busy?'Bestanden verwerken…':'Kies bestanden of sleep ze hierheen')+'</h2><small>PDF, afbeeldingen, tekst en optioneel Office · max. 50 MB per bestand</small><input type="file" multiple style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp" onchange="upload(this.files)"></label>'+card('Klaar om in te stellen',draft.map(job).join('')||row('Nog geen bestanden','Bekijk eerst het voorbeeld en kies daarna je printopties.'),draft.length>1?btn('Alles instellen','edit('+draft[0].id+',true)'):'')
- if(page===2)h+=queue+card('Andere opdrachten bij CUPS',S.remote.filter(visibleQueue).filter(j=>!['Voltooid','Geannuleerd','Mislukt'].includes(j.state)).map(remoteRow).join('')||row('Geen zichtbare opdrachten',''))
+ if(page===2)h+=queue+networkCard
  if(page===3){
+  const live=active.filter(visibleQueue).filter(matches).map(job).concat(network.filter(matches).map(remoteRow))
   const merged=combined.filter(visibleQueue).filter(matches)
   h+='<input id="find" placeholder="Zoek document, nummer, gebruiker of status" style="width:100%" oninput="search=this.value;render()" value="'+esc(search)+'">'
+  if(live.length)h+=card('Nu actief · '+live.length,live.join(''))
   if(p.archiveError)h+=row('Import mislukt',esc(p.archiveError))
   h+=card('Printhistorie · '+merged.length,merged.map(j=>j.source?remoteRow(j):job(j)).join('')||row('Geen resultaten',''))
  }
@@ -528,7 +555,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.21','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.22','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
@@ -537,7 +564,7 @@ function group(i){return {3:2,4:5,6:5}[i]??i}
 function matches(j){return [j.name,j.queue,j.id,j.cid,j.state,j.user,j.host,j.source||"CUPSLink"].join(' ').toLowerCase().includes(search.toLowerCase())}
 function remoteRow(j){
  const info=[j.queue,(j.source||'CUPS')+' #'+j.id,j.created?date(j.created):'',j.user,j.host,j.pages?j.pages+' pag.':'',j.sheets?j.sheets+' vel':'',j.kib?j.kib+' KiB':'',j.detail]
- return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),tag(j.state,j.state==='Voltooid'?'':'warn'))
+ return row(esc(j.name),esc(info.filter(Boolean).join(' · ')),jobTag(j.state))
 }
 async function upload(files){
  if(busy)return

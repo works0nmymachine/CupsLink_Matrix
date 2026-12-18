@@ -1,4 +1,8 @@
-# CUPSLink 0.1.21
+# CUPSLink 0.1.22
+
+## Printers en opdrachten
+
+Een actieve korte netwerknaam die alleen naar de gekoppelde printer verwijst, verschijnt op dezelfde kaart. De server kan beide namen blijven aankondigen. Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
 
 ## Automatisch vinden op het lokale netwerk
 
@@ -55,7 +59,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.21 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.22 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

@@ -144,6 +144,28 @@ class TestQueue(unittest.TestCase):
             self.assertEqual(app.status['ink']['ink']['Zwart'],52)
         app.inspect(self.p,{},False)
 
+    def test_managed_class_and_test_page(self):
+        from unittest.mock import Mock,patch
+        c=Mock()
+        c.getPrinters.return_value={'Epson':{},'Home':{},'Laser':{}}
+        c.getClasses.return_value={'Home':['Epson']}
+        with patch('admin.aliases',return_value={'Epson':'Home'}),patch.dict(app.status),patch.object(app,'remote',[]):
+            app.status['printers']=app.printers(c)
+            self.assertEqual([x['name'] for x in app.status['printers']],['Epson','Laser'])
+            j={'job-printer-uri':'ipp://matrix/classes/Home','job-state':5,'job-name':'Test Page',
+               'job-state-message':'Processing','time-at-creation':100}
+            app.update_remote({140:j})
+            self.assertEqual(app.remote[0]['queue'],'Epson')
+            self.assertEqual(app.remote[0]['detail'],'Processing')
+            j['job-printer-uri']='ipp://matrix/printers/Home'
+            j['job-state']=8
+            app.update_remote({140:j})
+            self.assertEqual(app.remote,[])
+            app.archive_jobs({140:j},['Epson','Laser'])
+            self.assertEqual(self.client.get('/state').json()['archive'][0]['queue'],'Epson')
+            c.getClasses.return_value={'Home':['Laser','Epson']}
+            self.assertEqual(len(app.printers(c)),3)
+
     def test_connection_name(self):
         import admin
         from unittest.mock import Mock,patch

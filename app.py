@@ -220,9 +220,8 @@ def job_queue(j):
     from urllib.parse import urlsplit, unquote
     path=unquote(urlsplit(str(j.get('job-printer-uri') or '')).path)
     name=path.rstrip('/').rsplit('/',1)[-1]
-    if '/classes/' in path:
-        for x in status.get('printers',[]):
-            if x.get('alias') and x['alias'].casefold()==name.casefold(): return x['name']
+    for x in status.get('printers',[]):
+        if x.get('aliasActive') and x['alias'].casefold()==name.casefold(): return x['name']
     return name
 
 def queue_matches(j,target=None):
@@ -290,10 +289,16 @@ def archived(d):
                       WHERE j.id IS NULL ORDER BY a.created DESC""")
     return [dict(id=r['cid'],queue=r['queue'],created=r['created'],**json.loads(r['payload'])) for r in rows]
 
+def update_remote(jobs):
+    global remote
+    remote=[dict(id=k,queue=job_queue(v),name=v.get('job-name') or 'Privé',
+                 state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0),
+                 detail=v.get('job-state-message') or '')
+            for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9)
+            and job_queue(v) and not re.fullmatch('CL-[0-9a-f]{32}',str(v.get('job-name','')))][:200]
+
 def cycle(c,p,jobs,connected,look=None,target=None):
     target=target or printer
-    global remote
-    remote=[dict(id=k,queue=job_queue(v),name=v.get('job-name') or 'Privé',state=states.get(v.get('job-state'),'Onbekend'),created=v.get('time-at-creation',0)) for k,v in sorted(jobs.items(),reverse=True) if v.get('job-state') not in (7,8,9) and job_queue(v) and not str(v.get('job-name','')).startswith('CL-')][:200]
     with db() as d:
         r=d.execute("SELECT * FROM jobs WHERE queue=? AND state IN ('Overdracht','Bij CUPS','Controle') ORDER BY id LIMIT 1",(target,)).fetchone()
         if r:
@@ -347,6 +352,7 @@ def clean():
 def worker():
     global printer
     previous=None
+    archived_ids=None
     with db() as d:
         status['last']=json.loads(get(d,'ink') or 'null')
         printer=get(d,'queue') or printer
@@ -364,10 +370,18 @@ def worker():
             c=connection()
             status['printers']=printers(c)
             names={x['name'] for x in status['printers']}
+            # Keep processing legacy local jobs addressed to an existing class.
+            aliases={x['alias']:x['name'] for x in status['printers'] if x.get('aliasActive')}
+            with lock:
+                if printer in aliases: printer=aliases[printer]
             jobs=read_jobs(c)
-            if n%6==1:
+            update_remote(jobs)
+            # A quick remote test page may already be finished at the first poll.
+            terminal={k for k,j in jobs.items() if j.get('job-state') in (7,8,9)}
+            if n%6==1 or terminal!=archived_ids:
                 try:
                     status['archiveCount']=archive_jobs(jobs,names)
+                    archived_ids=terminal
                     status['archiveError']=''
                 except Exception as exc:
                     status['archiveError']=str(exc)
@@ -379,7 +393,7 @@ def worker():
             status.update(cups=True,ready=False,device='Niet beschikbaar',error='',info='',reason=[],stuck=False)
             for target in sorted(targets):
                 try:
-                    present=target in names
+                    present=target in names or target in aliases
                     p=c.getPrinterAttributes(target) if present else {}
                     subset={k:j for k,j in jobs.items() if queue_matches(j,target)}
                     if target==printer and present:
@@ -400,7 +414,10 @@ def printers(c):
     from admin import aliases
     links=aliases()
     classes=c.getClasses() if links else {}
-    return [dict(name=k,alias=links.get(k,''),aliasActive=bool(k in links and classes.get(links[k])==[k]),location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
+    queues=c.getPrinters()
+    # pycups can include CUPS classes in getPrinters. Collapse only our verified aliases.
+    managed={alias for name,alias in links.items() if name in queues and classes.get(alias)==[name]}
+    return [dict(name=k,alias=links.get(k,''),aliasActive=bool(k in links and classes.get(links[k])==[k]),location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(queues.items()) if k not in managed]
 
 @app.on_event("startup")
 def start():
@@ -445,7 +462,7 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
