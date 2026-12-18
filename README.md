@@ -1,4 +1,23 @@
-# CUPSLink 0.1.20
+# CUPSLink 0.1.21
+
+## Automatisch vinden op het lokale netwerk
+
+Open als beheerder **Beheer → Printers → Netwerkdetectie**. Een update wijzigt de netwerktoegang en aankondigingen niet automatisch.
+
+1. Controleer bij **Configureren** de printernaam, locatie en het delen via CUPS. De printernaam kan met een servernaam worden aangevuld. De korte netwerknaam is een aparte CUPS-groep. Schakel delen alleen uit als bestaande netwerkverbindingen mogen stoppen.
+2. Start Avahi als dat nodig is. Deze knop schakelt de systeemdienst ook bij het opstarten in. Installeer bij een ontbrekende dienst op Ubuntu eerst `sudo apt install avahi-daemon`.
+3. Controleer alle gedeelde printers en groepen voordat je **Aankondigen aanzetten** kiest. De server gebruikt DNS-SD via mDNS op de lokale netwerken waarop Avahi en CUPS actief zijn. Aan gebruikt `Browsing Yes` en `BrowseLocalProtocols dnssd`. Uit gebruikt `BrowseLocalProtocols none` en laat Avahi voor andere diensten draaien. CUPSLink wijzigt geen firewallregels en opent de CUPS-webinterface niet.
+4. Kies **Opnieuw controleren** om de lokale IPP- en IPPS-aankondigingen voor de exacte wachtrij op te vragen. Test ook vanaf de laptop.
+
+Op Fedora kun je met `sudo dnf install avahi-tools` de hulpmiddelen installeren. Voer daarna uit:
+
+```bash
+avahi-browse -rt _ipp._tcp
+avahi-browse -rt _ipps._tcp
+lpstat -h 192.168.2.24:631 -p -c
+```
+
+Zoek bij de juiste server naar `rp=printers/EPSON_XP-322_323_325_Series`. Werkt lpstat wel en zie je geen aankondiging, controleer dan Avahi op beide machines, de wifi-isolatie en mDNS (UDP 5353). mDNS blijft doorgaans binnen hetzelfde netwerksegment. Controleer bij een mislukte lpstat-test het serveradres, delen en TCP 631. Gebruik geen port forwarding. Een gevonden printer kan nog steeds een afdrukstoring hebben.
 
 ## Afdrukstatus
 
@@ -36,7 +55,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.20 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.21 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

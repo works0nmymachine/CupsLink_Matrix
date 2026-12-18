@@ -530,6 +530,22 @@ def printer_command(data):
     if 'error' in result: raise HTTPException(409,result['error'])
     return result['result']
 
+def local_announcements(name):
+    from urllib.parse import urlsplit,unquote
+    try:
+        p=subprocess.run(['/usr/bin/ippfind','-T','3','_ipp._tcp','_ipps._tcp','--local','--print-name','--print'],
+                         capture_output=True,timeout=7,text=True,errors='replace')
+        if p.returncode not in (0,1): return None
+        found=[]
+        lines=p.stdout.splitlines()
+        for i,uri in enumerate(lines):
+            if not uri.startswith(('ipp://','ipps://')): continue
+            if unquote(urlsplit(uri).path).rstrip('/')=='/printers/'+name:
+                found.append(dict(uri=uri,label=lines[i-1] if i and '://' not in lines[i-1] else ''))
+        return found
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return None
+
 def discover():
     found=[]
     warnings=[]
@@ -570,12 +586,23 @@ def printer_admin(req:Request,data:dict):
     op=data.get('op')
     if op=='discover': return discover()
     if op=='drivers': return printer_command({'op':'drivers'})
-    if op not in ('verify','add','edit','remove','alias'): raise HTTPException(400,'Onbekende actie')
+    if op not in ('verify','add','edit','remove','alias','broadcast-info','broadcast-set','broadcast-start'): raise HTTPException(400,'Onbekende actie')
     if op in ('verify','add'):
         data['uri']=verify_printer(str(data.get('uri','')))
         if op=='verify': return {'uri':data['uri']}
     name=data.get('name')
     if not isinstance(name,str) or not name: raise HTTPException(400,'Vul de wachtrijnaam in.')
+    if op=='broadcast-info':
+        info=printer_command({'op':op,'name':name})
+        status['avahi']=info['active']
+        info['announcements']=local_announcements(name) if info['active'] else None
+        return info
+    if op in ('broadcast-set','broadcast-start'):
+        with printer_lock:
+            printer_command({'op':op,'name':name,'enabled':data.get('enabled')})
+            message='Avahi ingeschakeld' if op=='broadcast-start' else 'DNS-SD voor gedeelde printers '+('aan' if data['enabled'] else 'uit')
+            with db() as d: event(d,message)
+        return True
     with printer_lock:
         if op=='remove':
             with db() as d:

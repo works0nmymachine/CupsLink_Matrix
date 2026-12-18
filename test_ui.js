@@ -95,3 +95,12 @@ assert.equal(printProblem('Epson').title,'Afdrukstatus onbekend')`,
  assert(!h.includes('CUPS · Gereed')&&!h.includes('>USB verbonden<'))
 },clearCheck(h){assert(!h.includes('role="alert"')&&!h.includes('Blauw (cyaan)'))}})
 console.log('Afdrukstatus OK')
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`const x={name:'Epson'}
+const d={enabled:true,shared:true,active:true,queues:['Epson'],protocols:'dnssd',announcements:[]}
+assert(broadcastView(x,d).includes('Geen lokale aankondiging gevonden'))
+d.announcements=[{label:'<test>',uri:'ipp://matrix.local/printers/Epson'}]
+const html=broadcastView(x,d)
+assert(html.includes('Aankondiging op de server gevonden')&&!html.includes('<test>'))
+assert(html.includes('avahi-browse')&&html.includes('Aankondigen uitzetten'))
+assert(broadcastView(x,{...d,active:false,installed:true,announcements:null}).includes('Avahi starten'))`,{...sandbox,assert})

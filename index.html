@@ -250,7 +250,7 @@ function connectLaptop(x){
  panel('macOS',steps(['Systeeminstellingen → Printers en scanners → Voeg printer, scanner of fax toe → IP.','Kies Internet Printing Protocol (IPP). Vul de velden hieronder in en kies Voeg toe.'])+
  copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name))+
  '<h2>Linux</h2>'+linux+
- '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Controleer Delen op de printerkaart en CUPS en Avahi bij Diagnose. Vermijd gastwifi. Gebruik een handmatig adres als de printer niet verschijnt. De server moet bereikbaar zijn op poort 631.</p>'+
+ '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Open Beheer → Printers → Netwerkdetectie om de aankondiging op de server te controleren. Vermijd gastwifi. Gebruik een handmatig adres als de printer niet verschijnt. De server moet bereikbaar zijn op poort 631.</p>'+
  copy('Windows · controleer in PowerShell','Test-NetConnection '+server+' -Port 631')+
  copy('macOS en Linux · controleer in Terminal','lpstat -h '+server+':631 -p '+x.name.replace(/[^A-Za-z0-9_.-]/g,'_'))+
  (x.aliasActive?copy('Oorspronkelijk Windows-adres',original.replace(/^ipp:/,'http:'))+copy('Oorspronkelijk IPP-adres',original):'')+'</details></div>'
@@ -320,13 +320,66 @@ function printerCards(p){
     (S.admin?row('Wachtrij verwijderen','De opgeslagen historie blijft behouden.',cmd('Verwijderen','remove')):'')+'</details>'
   return card(title,(problem?alertBox(x.name):'<div class="row">'+state+usb+tag(x.shared?'Gedeeld':'Lokaal','blue')+esc(x.location)+'</div>')+
     row('Laptop → printserver',x.shared?esc(clientAddress(x,false).uri):'Delen staat uit',cmd('Laptop verbinden','connect'))+
+    (S.admin?row('Automatisch vindbaar',!x.shared?'Delen staat uit':p.avahi?'Controleer de aankondiging op het lokale netwerk.':'Avahi is niet actief',cmd('Netwerkdetectie','broadcast')):'')+
     (eps?inkControl(p)+inkLevels(p):'')+
     row('Afdrukinstellingen',eps?summary():'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
     '<div class="row"><div class="tools">'+(S.admin?cmd('Testpagina','testpage')+cmd('Configureren','edit'):'')+cmd('Historie','history')+btn('Diagnose','go(4)')+'</div></div>'+details,'<div class="tools">'+star+(S.admin?cmd('Naam wijzigen','names'):'')+'</div>')
  }).join('')
 }
+function broadcastView(x,d){
+ const seen=d.announcements
+ const result=!d.active?'Avahi draait niet':seen===null?'Meting mislukt':seen.length?'Aankondiging op de server gevonden':'Geen lokale aankondiging gevonden'
+ return '<b>'+esc(x.info||x.name)+'</b>'+
+ '<div role="status">'+tag(result,seen?.length?'':'warn')+
+ (seen||[]).map(r=>'<p><b>'+esc(r.label)+'</b><br><code>'+esc(r.uri)+'</code></p>').join('')+'</div>'+
+ '<small>De controle kijkt op de server. Test onderaan of je laptop de melding ook ontvangt. De USB-printer mag uitstaan.</small>'+
+ '<div class="tools"><button id="scanBroadcast" class="primary">Opnieuw controleren</button></div>'+
+ '<b>Deze printer · '+(d.shared?'gedeeld':'niet gedeeld')+'</b>'+
+ '<small>Via Configureren wijzig je het delen, de printernaam en de locatie. De naam bij netwerkdetectie kan een servernaam bevatten. Delen uitzetten stopt ook rechtstreeks printen vanaf andere apparaten.</small>'+
+ '<div><button id="broadcastPrinter">Configureren</button></div>'+
+ '<b>Hele printserver · automatische detectie '+(d.enabled?'aan':'uit')+'</b>'+
+ '<small>DNS-SD maakt alle gedeelde printers en gedeelde groepen zichtbaar op het lokale netwerk. Ook een korte netwerknaam kan apart verschijnen. Controleer welke apparaten toegang hebben.</small>'+
+ '<small>Gedeelde printers · '+esc(d.queues.join(', ')||'geen')+'<br>Avahi · '+(d.active?'actief':d.installed?'inactief':'ontbreekt')+' · Browsing · '+(d.browsing?'aan':'uit')+' · Protocol · '+esc(d.protocols)+'</small>'+
+ '<div class="tools"><button id="toggleBroadcast">'+(d.enabled?'Aankondigen uitzetten':'Aankondigen aanzetten')+'</button>'+
+ (!d.active&&d.installed?'<button id="startBroadcast">Avahi starten en automatisch opstarten</button>':'')+'</div>'+
+ (!d.active&&!d.installed?'<p>Installeer Avahi op Ubuntu en controleer daarna opnieuw.</p><code>sudo apt install avahi-daemon</code>':'')+
+ (d.active&&d.enabled&&d.shared&&seen?.length===0?'<p>Controleer na 15 seconden opnieuw. Blijft de melding staan? Controleer in Diagnose de CUPS-configuratie en of de server op het netwerk luistert via poort 631.</p>':'')+
+ '<b>Ontvangst op Fedora controleren</b><code>lpstat -e</code><code>avahi-browse -rt _ipp._tcp</code><code>avahi-browse -rt _ipps._tcp</code>'+
+ '<small>Ontbreekt avahi-browse? Installeer op Fedora met sudo dnf install avahi-tools. Zoek in de uitvoer naar de server en rp=printers/'+esc(x.name)+'. Een bestaande lokale wachtrij in lpstat bewijst geen ontvangst.</small>'+
+ '<small>Niets gevonden? Controleer of beide apparaten op hetzelfde lokale netwerk zitten, zonder gastisolatie. Controleer mDNS via UDP 5353 en printen via TCP 631. Gebruik anders het vaste IPP-adres bij Laptop verbinden.</small>'
+}
+async function broadcastDialog(x){
+ modal.innerHTML='<div class="bar"><h2 class="grow">Netwerkdetectie</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard" id="broadcastBody"></div>'
+ modal.showModal()
+ const body=$('broadcastBody')
+ async function check(op='broadcast-info',enabled){
+  body.textContent=op==='broadcast-info'?'Lokale aankondiging controleren…':'Instellingen toepassen…'
+  try{
+   if(op!=='broadcast-info'){
+    await api('printers',{op,name:x.name,enabled})
+    await new Promise(resolve=>setTimeout(resolve,1500))
+   }
+   const d=await api('printers',{op:'broadcast-info',name:x.name})
+   if(!body.isConnected||!modal.open)return
+   body.innerHTML=broadcastView(x,d)
+   if(op==='broadcast-set'&&enabled!==d.enabled)body.insertAdjacentHTML('afterbegin','<p role="alert">Wijziging nog niet bevestigd. Controleer opnieuw of bekijk Diagnose.</p>')
+   $('scanBroadcast').onclick=()=>check()
+   $('broadcastPrinter').onclick=()=>{modal.close();printerForm({...x,shared:d.shared},'edit')}
+   $('toggleBroadcast').onclick=()=>{
+    if(confirm('Automatisch aankondigen '+(d.enabled?'uitzetten':'aanzetten')+' voor alle gedeelde printers en groepen? CUPS kan de configuratie opnieuw laden.'))check('broadcast-set',!d.enabled)
+   }
+   if($('startBroadcast'))$('startBroadcast').onclick=()=>check('broadcast-start')
+  }catch(e){
+   if(!body.isConnected||!modal.open)return
+   body.innerHTML='<p role="alert">'+esc(e.message)+'</p><div><button id="scanBroadcast">Opnieuw controleren</button></div>'
+   $('scanBroadcast').onclick=()=>check()
+  }
+ }
+ await check()
+}
 function printerAction(i,a){
  const x=S.status.printers[i]
+ if(a==='broadcast'){broadcastDialog(x);return}
  if(a==='names'){editNames(x);return}
  if(a==='connect'){connectLaptop(x);return}
  if(a==='history'||a==='jobs'){go(a==='jobs'?2:3);queueFilter=x.name;render();return}
@@ -475,7 +528,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.20','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.21','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}

@@ -144,6 +144,42 @@ def change_alias(c,current,name,data):
         tmp.unlink(missing_ok=True)
     return True
 
+def broadcast_settings(raw):
+    # Read only global cupsd directives. Do not send access rules to the client.
+    options={}
+    for line in raw.splitlines():
+        parts=line.split('#',1)[0].strip().lower().split()
+        if len(parts)>1: options[parts[0]]=parts[1:]
+    browsing=options.get('browsing',['no'])[0] in ('yes','on','true','1')
+    protocols=options.get('browselocalprotocols',['dnssd'])
+    return dict(browsing=browsing,protocols=' '.join(protocols),
+                enabled=browsing and bool({'dnssd','all'}.intersection(protocols)))
+
+def broadcast(c,current,name,data):
+    if name not in current: raise ValueError('Printer ontbreekt. Vernieuw de pagina.')
+    op=data['op']
+    if op=='broadcast-info':
+        settings=broadcast_settings(conf.read_text())
+        settings.update(shared=bool(current[name].get('printer-is-shared')),
+                        queues=sorted(k for k,v in current.items() if v.get('printer-is-shared')),
+                        installed=Path('/usr/sbin/avahi-daemon').is_file(),
+                        active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','avahi-daemon.service'],
+                                              capture_output=True,timeout=4).returncode==0)
+        return settings
+    if op=='broadcast-start':
+        args=['/usr/bin/systemctl','enable','--now','avahi-daemon.service']
+    else:
+        enabled=data.get('enabled')
+        if type(enabled) is not bool: raise ValueError('Kies aan of uit.')
+        if c.getJobs(which_jobs='not-completed',requested_attributes=['job-id']):
+            raise ValueError('CUPS heeft nog opdrachten. Wacht tot de wachtrij leeg is.')
+        args=['/usr/sbin/cupsctl','-h','/run/cups/cups.sock']
+        # Leave Listen, access controls, shared flags and the web interface untouched.
+        args+=['Browsing=Yes','BrowseLocalProtocols=dnssd'] if enabled else ['BrowseLocalProtocols=none']
+    result=subprocess.run(args,capture_output=True,text=True,timeout=15)
+    if result.returncode: raise ValueError((result.stderr or 'Wijziging mislukt. Controleer Diagnose.')[:350])
+    return True
+
 def manage(data):
     import cups,fcntl
     op=data['op']
@@ -156,9 +192,10 @@ def manage(data):
         fcntl.flock(f,fcntl.LOCK_EX)
         c=cups.Connection(host='/run/cups/cups.sock')
         current=c.getPrinters()
+        if op in ('broadcast-info','broadcast-start','broadcast-set'): return broadcast(c,current,name,data)
         if op=='alias': return change_alias(c,current,name,data)
         if op in ('edit','remove') and name in aliases() and (op=='remove' or data.get('shared') is not True):
-            raise ValueError('Verwijder eerst de korte verbindingsnaam onder Laptop verbinden.')
+            raise ValueError('Verwijder eerst de korte verbindingsnaam via Naam wijzigen.')
         args=['/usr/sbin/lpadmin','-p',name]
         if op=='add':
             uri=data['uri']

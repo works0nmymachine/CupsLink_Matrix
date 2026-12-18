@@ -491,4 +491,50 @@ class TestQueue(unittest.TestCase):
         app.clean()
         self.assertTrue(all(not j['available'] for j in self.rows()))
 
+class TestBroadcast(unittest.TestCase):
+    def test_settings(self):
+        import admin
+        self.assertFalse(admin.broadcast_settings('# Browsing Yes')['enabled'])
+        self.assertTrue(admin.broadcast_settings('Browsing On\nBrowseLocalProtocols dnssd')['enabled'])
+        self.assertFalse(admin.broadcast_settings('Browsing yes\nBrowseLocalProtocols none')['enabled'])
+
+    def test_scope_and_busy_guard(self):
+        import admin
+        from unittest.mock import Mock,patch
+        c=Mock()
+        current={'Epson':{}}
+        data={'op':'broadcast-set','enabled':True}
+        with patch.object(admin.subprocess,'run',return_value=Mock(returncode=0)) as run:
+            with self.assertRaises(ValueError): admin.broadcast(c,current,'Epson',dict(data,enabled='yes'))
+            c.getJobs.return_value={1:{}}
+            with self.assertRaises(ValueError): admin.broadcast(c,current,'Epson',data)
+            run.assert_not_called()
+            c.getJobs.return_value={}
+            admin.broadcast(c,current,'Epson',data)
+            self.assertEqual(run.call_args.args[0][1:],['-h','/run/cups/cups.sock','Browsing=Yes','BrowseLocalProtocols=dnssd'])
+            admin.broadcast(c,current,'Epson',dict(data,enabled=False))
+            self.assertEqual(run.call_args.args[0][-1],'BrowseLocalProtocols=none')
+            admin.broadcast(c,current,'Epson',{'op':'broadcast-start'})
+            self.assertEqual(run.call_args.args[0],['/usr/bin/systemctl','enable','--now','avahi-daemon.service'])
+
+    def test_local_service(self):
+        from unittest.mock import Mock,patch
+        output='Alias\nipp://matrix.local/classes/Epson\nOther\nipp://matrix.local/printers/Epson2\nHome\nipp://matrix.local/printers/Epson\n'
+        with patch.object(app.subprocess,'run',return_value=Mock(returncode=0,stdout=output)) as run:
+            self.assertEqual(app.local_announcements('Epson'),[dict(label='Home',uri='ipp://matrix.local/printers/Epson')])
+            self.assertIn('--local',run.call_args.args[0])
+            self.assertEqual(app.local_announcements('Missing'),[])
+            run.return_value.returncode=2
+            self.assertIsNone(app.local_announcements('Epson'))
+
+    def test_permission(self):
+        from unittest.mock import Mock,patch
+        req=Mock()
+        req.state.admin=False
+        with patch.object(app,'printer_command') as command:
+            for op in ('broadcast-info','broadcast-set','broadcast-start'):
+                with self.assertRaises(app.HTTPException) as exc: app.printer_admin(req,{'name':'Epson','op':op})
+                self.assertEqual(exc.exception.status_code,403)
+            command.assert_not_called()
+
 if __name__=='__main__': unittest.main()
