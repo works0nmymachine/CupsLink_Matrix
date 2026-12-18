@@ -402,6 +402,15 @@ def act(req:Request,data:dict):
             put(d,'queue',printer)
             event(d,'Printer gekozen · '+printer)
             return True
+        if a=='testpage':
+            if data.get('v') not in [x['name'] for x in status.get('printers') or []]: raise HTTPException(400,'Onbekende printer')
+            if demo: cid=0
+            else:
+                # Goes straight to CUPS with the queue defaults, outside the CUPSLink queue.
+                try: cid=connection().printTestPage(data['v'],title='CUPSLink testpagina')
+                except Exception as e: raise HTTPException(409,'CUPS weigerde de testpagina: '+str(e)[:200])
+            event(d,f'Testpagina naar CUPS · {data["v"]} · CUPS-opdracht {cid}')
+            return True
         if a=='defaults':
             opts=validate(data.get('opts'),1)
             if not set(opts)<={'PageSize','MediaType','Ink','fit-to-page'}: raise HTTPException(400,'Ongeldige standaardinstelling')
