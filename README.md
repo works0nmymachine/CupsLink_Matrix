@@ -1,10 +1,10 @@
-# CUPSLink 0.1.16
+# CUPSLink 0.1.17
 
 ## Een laptop verbinden
 
-Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 631. Op Fedora kun je de opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
+Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 631. Kies Windows 11 of 10, macOS of de sectie voor Fedora, Ubuntu, Debian, Linux Mint, Arch Linux/Manjaro of openSUSE. In Windows kun je het getoonde HTTP-adres in de printerwizard plakken. Op Linux kun je een opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
 
-Via Configureren wijzig je de weergavenaam. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. Dit maakt mogelijk ook een extra naam zichtbaar via netwerkdetectie. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
+Klik in **Beheer → Printers** naast de titel op **Naam wijzigen**. Vul de printernaam en eventueel de korte netwerknaam in. Controleer het voorgestelde adres en klik op Opslaan. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. Dit maakt mogelijk ook een extra naam zichtbaar via netwerkdetectie. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
 
 Bij een verdwenen USB-poort zoekt CUPSLink na minimaal acht seconden opnieuw naar de XP-322. Er volgt maximaal één extra poging per aanvraag, alleen bij een vrije wachtrij. De laatste meting is geen actuele controle van de cartridges. Als de fout blijft optreden, controleer op de server tijdens de fout:
 
@@ -30,7 +30,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.15 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.17 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.
@@ -46,7 +46,7 @@ sudo tail -30 /var/log/cups/error_log
 
 Als CUPSLink of de beheersocket gestopt is, start de ontbrekende dienst met `sudo systemctl start cupslink-admin.socket cupslink.service`. Bij een mislukte update staat het pad naar de back-up in de terminal. Controleer het versienummer en de logs. Deel geen wachtwoorden, certificaatsleutels of privé-documentnamen.
 
-## Bijwerken vanaf 0.1.12 t/m 0.1.15
+## Bijwerken vanaf 0.1.12 t/m 0.1.16
 
 Voer in de projectmap `git pull --ff-only && sudo bash update-portal.sh` uit wanneer er geen actieve afdruk is. Het script stopt alleen CUPSLink, maakt een afgeschermde back-up en voegt de printer aan de lokale opdrachten toe. Er is geen nieuwe historie-import nodig. Bestaande opdrachten krijgen de gekoppelde archiefprinter of, als die ontbreekt, de tot nu toe ingestelde printer.
 

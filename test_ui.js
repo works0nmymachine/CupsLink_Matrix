@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert')
 const script=fs.readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]
-const els={main:{},nav:{},modal:{}}
+const els={main:{},nav:{},modal:{showModal(){}}}
 const sandbox={document:{body:{classList:{toggle(){},contains(){return false}}},getElementById:k=>els[k],activeElement:{}},localStorage:{},scrollTo(){},matchMedia:()=>({matches:false}),setInterval(){}}
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
 `S={address:"192.168.10.1",admin:true,jobs:['Wacht','Bij CUPS','Controle','Gepauzeerd','Voltooid','Niet geprint','Verstuurd','Concept'].map((state,id)=>({state,id,created:0,name:'<img onerror=alert()>',available:true})),status:{config:'test'},remote:[],events:[]}
@@ -10,6 +10,8 @@ go(3);checkAll(main.innerHTML)
 S.printer=S.epson='Epson';S.status.printers=[{name:'Epson'},{name:'Laser'}]
 S.archive[0].queue='Laser'
 go(6);cards(main.innerHTML)
+connectLaptop({name:'Epson',shared:true});guide(modal.innerHTML,'printers/Epson')
+connectLaptop({name:'Epson',shared:true,alias:'Thuis',aliasActive:true});guide(modal.innerHTML,'classes/Thuis')
 addresses(clientAddress(S.status.printers[0]),clientAddress({name:'Epson',alias:'Thuis',aliasActive:true}))
 
 S.admin=false;go(6);guestCards(main.innerHTML);S.admin=true
@@ -21,13 +23,20 @@ for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cy
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
 for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,addresses(a,b){assert.equal(a.uri,'ipp://192.168.10.1:631/printers/Epson');assert.equal(b.path,'/classes/Thuis')},
-cards(h){assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
+guide(h,path){
+ const labels=['Windows 11 en 10','macOS','Fedora','Ubuntu','Debian','Linux Mint','Arch Linux','openSUSE']
+ const positions=labels.map(x=>h.indexOf('<summary>'+x))
+ assert(positions.every((p,i)=>p>=0&&(!i||p>positions[i-1])))
+ assert(h.includes('http://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/'+path))
+ assert(!h.includes('Verbindingsnaam aanpassen'))
+},
+cards(h){assert(h.includes('Naam wijzigen'));assert(h.includes('Netwerknaam · Epson'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
  assert(h.includes('Printer toevoegen'))
  assert.equal((h.match(/class="diagnose"/g)||[]).length,2)
  assert.equal((h.match(/>Inkt opnieuw uitlezen</g)||[]).length,1)
  assert(!h.includes('Andere printers in CUPS'))
  assert(h.indexOf('Epson')<h.indexOf('Laser'))
-},guestCards(h){assert(!h.includes('Printer toevoegen'));assert(!h.includes('Verwijderen'))},
+},guestCards(h){assert(!h.includes('Naam wijzigen'));assert(!h.includes('Printer toevoegen'));assert(!h.includes('Verwijderen'))},
 help(h){for(const k of ['USB','Netwerk','Driver','IPP-test'])assert(h.includes(k))},
 checkPicker(h){assert(h.includes('value="Epson" selected'));assert(h.includes('value="Laser"'))},
 checkFiltered(h){assert(h.includes('Printhistorie · 1<'));assert(h.includes('Laser · CUPS #1'))},
@@ -37,3 +46,21 @@ checkHistory(h){
  assert(h.indexOf('Archief-136!')<h.indexOf('Archief-135!'))
  assert(h.includes('Alle bekijken'))
 },checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(!h.includes('Archief-'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){if(i===0||i===6)assert(h.includes('Inkt opnieuw uitlezen'));assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
+async function testNames(){
+ const fields={modal:{showModal(){},close(){}},networkName:{value:'Home'},printerLabel:{value:'Werkkamer'},saveNames:{isConnected:true},printerError:{},networkPreview:{}}
+ const requests=[]
+ const code=script.split('refresh();setInterval')[0]+
+ `S={address:"192.168.10.1"};api=submit;refresh=async()=>{};toast=()=>{};editNames({name:"Epson",info:"EPSON",location:"Boven",shared:true})`
+ vm.runInNewContext(code,{...sandbox,document:{...sandbox.document,getElementById:k=>fields[k]},submit:async(path,data)=>requests.push(data)})
+ assert.equal(fields.networkPreview.textContent,'ipp://192.168.10.1:631/classes/Home')
+ await fields.saveNames.onclick()
+ assert.equal(requests[0].label,'Werkkamer')
+ assert.equal(requests[0].location,'Boven')
+ assert.equal(requests[0].shared,true)
+ assert.equal(requests[1].alias,'Home')
+ fields.networkName.value='ongeldige naam'
+ await fields.saveNames.onclick()
+ assert.equal(requests.length,2)
+ console.log('Naam wijzigen OK')
+}
+testNames().catch(err=>{console.error(err);process.exitCode=1})

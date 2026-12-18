@@ -157,31 +157,77 @@ function connectLaptop(x){
  const local=(x.aliasActive?x.alias:x.name).replace(/[^a-zA-Z0-9_-]/g,'_')
  const command="sudo lpadmin -p "+local+" -E -v '"+uri+"' -m everywhere"
  const copy=(title,value)=>'<div class="row"><div class="grow"><small>'+title+'</small><code>'+esc(value)+'</code></div>'+btn('Kopiëren','copyField(this)')+'</div>'
+ const windows=uri.replace(/^ipp:/,'http:')
+ const platforms=[
+  ['Fedora · KDE en GNOME','KDE: Systeeminstellingen → Printers → Printer toevoegen. GNOME: Instellingen → Printers → Ontgrendelen → Printer toevoegen.','sudo dnf install cups cups-client'],
+  ['Ubuntu · GNOME','Instellingen → Printers → Ontgrendelen → Printer toevoegen.','sudo apt install cups cups-client'],
+  ['Debian · GNOME en KDE','Open Printers in Instellingen (GNOME) of Systeeminstellingen (KDE) en klik op Printer toevoegen.','sudo apt install cups cups-client'],
+  ['Linux Mint · Cinnamon','Menu → Beheer → Printers → Toevoegen → Netwerkprinter.','sudo apt install cups cups-client'],
+  ['Arch Linux en Manjaro','Open de printerinstellingen van je bureaublad of gebruik de terminal hieronder.','sudo pacman -S --needed cups'],
+  ['openSUSE · Leap en Tumbleweed','Open Printers in Systeeminstellingen (KDE) of Instellingen (GNOME).','sudo zypper install cups cups-client']
+ ]
+ const steps=items=>'<ol>'+items.map(x=>'<li>'+x+'</li>').join('')+'</ol>'
+ const panel=(name,body)=>'<details class="diagnose" name="platform"><summary>'+name+'</summary>'+body+'</details>'
+ const linux=platforms.map(([name,menu,install])=>panel(name,steps([
+  menu,'Kies de gedeelde printer op '+esc(server)+' of vul het volledige IPP-adres in. Kies IPP Everywhere als die optie beschikbaar is.',
+  'Controleer de printer met een testpagina. Staat hij al in de lijst? Voeg hem dan niet opnieuw toe.'
+ ])+copy('IPP-adres',uri)+'<p><b>Alternatief via de terminal</b></p><small>Controleer eerst met lpstat -v of de lokale naam vrij is. Gebruik de volgende opdracht alleen op de laptop.</small>'+copy('Printer toevoegen',command)+
+ '<details><summary>Ontbreekt CUPS of draait de service niet?</summary>'+copy('CUPS installeren',install)+copy('CUPS starten','sudo systemctl enable --now cups.service')+'</details>')).join('')
  modal.innerHTML='<div class="bar"><h2 class="grow">Laptop verbinden</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
  '<b>'+esc(x.info||x.name)+'</b>'+
  (!x.shared?'<p class="tag warn">Delen staat uit. Kies Configureren → Delen via CUPS.</p>':'')+
- copy('IPP-adres voor je laptop',uri)+(x.aliasActive?copy('Oorspronkelijk adres',original):'')+
- '<small>De laptop en server moeten elkaar via het lokale netwerk bereiken. Gebruik poort 631. De Epson mag tijdens het instellen uitstaan.</small>'+
- '<details class="diagnose" open><summary>Fedora · KDE</summary><p>Ga naar Systeeminstellingen → Printers → Printer toevoegen. Kies de gedeelde printer of voer het IPP-adres in. Je kunt ook dit commando gebruiken als de printer nog niet is toegevoegd.</p>'+
- copy('Terminal op je laptop',command)+'<small>Kies eventueel een andere lokale naam na -p. Controleer met lpstat -v of de verbinding al bestaat.</small></details>'+
- '<details class="diagnose" open><summary>macOS</summary><p>Systeeminstellingen → Printers en scanners → Voeg printer toe → IP. Kies Internet Printing Protocol (IPP).</p>'+
- copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name)+'</details>'+
- '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Controleer Delen op de printerkaart. Controleer bij Diagnose of CUPS en Avahi draaien. Probeer het directe IPP-adres als automatische detectie niet werkt. Gebruik bij een korte naam zo nodig het oorspronkelijke adres. Controleer of je laptop geen gastnetwerk gebruikt.</p><p>De CUPS-webpagina kan uitstaan terwijl IPP werkt. Controleer op Fedora met dit commando of de server de printer aanbiedt.</p>'+copy('Fedora', 'lpstat -h '+server+':631 -p '+x.name.replace(/[^A-Za-z0-9_.-]/g,'_'))+'</details>'+
- (S.admin?'<details class="diagnose" open><summary>Verbindingsnaam aanpassen</summary><label>Korte naam op de server<input id="aliasName" maxlength="63" value="'+esc(x.alias)+'" placeholder="Bijvoorbeeld EpsonThuis"></label><small>Voegt een gedeeld IPP-adres toe via een CUPS-klasse. De bestaande wachtrij blijft werken. Leeg opslaan verwijdert alleen de korte naam. Bij wijzigen moet je het oude korte adres op aangesloten laptops aanpassen.</small><p id="aliasNote" role="status"></p><button class="primary" id="aliasSave">Verbindingsnaam opslaan</button></details>':'')+'</div>'
- if(!modal.open)modal.showModal()
- if($('aliasSave'))$('aliasSave').onclick=async()=>{
-  const alias=$('aliasName').value.trim(),button=$('aliasSave'),note=$('aliasNote')
-  if(x.alias&&alias!==x.alias&&!confirm('Het oude korte adres vervalt. Doorgaan?'))return
-  button.disabled=true
+ '<small>Verbind je laptop met het lokale netwerk van de printserver. Kies hieronder je besturingssysteem.</small>'+
+ panel('Windows 11 en 10',steps([
+  '<b>Windows 11</b> · Instellingen → Bluetooth en apparaten → Printers en scanners → Apparaat toevoegen.<br><b>Windows 10</b> · Instellingen → Apparaten → Printers en scanners → Een printer of scanner toevoegen.',
+  'Kies de gedeelde printer op '+esc(server)+'. Ontbreekt hij? Kies Handmatig toevoegen of De printer die ik wil gebruiken, staat niet in de lijst.',
+  'Kies Een gedeelde printer op naam selecteren. Plak het Windows-adres hieronder en klik op Volgende. Vraagt Windows om een driver, kies dan een passende driver voor dit model.',
+  'Open de printereigenschappen en druk een testpagina af.'
+ ])+copy('Windows-adres voor de wizard',windows)+'<small>Gebruik dit adres in de printerwizard. De CUPS-webpagina mag uitgeschakeld zijn.</small>')+
+ panel('macOS',steps(['Systeeminstellingen → Printers en scanners → Voeg printer, scanner of fax toe → IP.','Kies Internet Printing Protocol (IPP). Vul de velden hieronder in en kies Voeg toe.'])+
+ copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name))+
+ '<h2>Linux</h2>'+linux+
+ '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Controleer Delen op de printerkaart en CUPS en Avahi bij Diagnose. Vermijd gastwifi. Gebruik een handmatig adres als de printer niet verschijnt. De server moet bereikbaar zijn op poort 631.</p>'+
+ copy('Windows · controleer in PowerShell','Test-NetConnection '+server+' -Port 631')+
+ copy('macOS en Linux · controleer in Terminal','lpstat -h '+server+':631 -p '+x.name.replace(/[^A-Za-z0-9_.-]/g,'_'))+
+ (x.aliasActive?copy('Oorspronkelijk Windows-adres',original.replace(/^ipp:/,'http:'))+copy('Oorspronkelijk IPP-adres',original):'')+'</details></div>'
+ modal.showModal()
+}
+function editNames(x){
+ const old=x.alias||'',original=clientAddress(x,false).uri
+ const existing=x.info||x.name
+ modal.innerHTML='<div class="bar"><h2 class="grow">Naam wijzigen</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
+ '<label>Printernaam<input id="printerLabel" maxlength="100" value="'+esc(existing)+'"></label><small>Deze naam verschijnt bovenaan de printerkaart. Een laptop kan een eigen lokale naam bewaren.</small>'+
+ '<label>Netwerknaam (optioneel)<input id="networkName" maxlength="63" placeholder="'+esc(x.name)+'" value="'+esc(old)+'"></label>'+
+ '<small>'+(x.shared?'Begin met een letter. Gebruik letters, cijfers, - of _. Een korte naam voegt een extra netwerkadres toe.':'Schakel eerst delen in via Configureren om een netwerknaam toe te voegen.')+'</small>'+
+ '<label>Adres voor je laptop</label><code id="networkPreview" style="overflow-wrap:anywhere"></code>'+
+ '<small>De oorspronkelijke wachtrij '+esc(x.name)+' blijft werken. Laat de netwerknaam leeg om alleen dat adres te gebruiken.</small>'+
+ '<div id="printerError" role="alert"></div><div class="tools"><button id="saveNames" class="primary">Opslaan</button>'+btn('Annuleren','modal.close()')+'</div></div>'
+ const input=$('networkName'),label=$('printerLabel'),save=$('saveNames'),note=$('printerError'),preview=$('networkPreview')
+ input.disabled=!x.shared&&!old
+ input.oninput=()=>{const v=input.value.trim();preview.textContent=v?clientAddress({...x,alias:v,aliasActive:true}).uri:original}
+ input.oninput()
+ let savedLabel=existing
+ save.onclick=async()=>{
+  const alias=input.value.trim(),name=label.value.trim()
+  if(!name){note.textContent='Vul een printernaam in.';return}
+  if(alias&&!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(alias)){note.textContent='Controleer de netwerknaam. Spaties zijn niet toegestaan.';return}
+  if(old&&old!==alias&&!confirm('Het korte adres voor '+old+' vervalt. Pas dit aan op laptops die het gebruiken. Doorgaan?'))return
+  save.disabled=true;note.textContent=''
   try{
-   await api('printers',{op:'alias',name:x.name,previous:x.alias||'',alias})
-   await refresh()
-   if(button.isConnected){
-    connectLaptop(S.status.printers.find(y=>y.name===x.name)||x)
-    $('aliasNote').textContent='Opgeslagen. Controleer het IPP-adres bovenaan.'
+   if(name!==savedLabel){
+    await api('printers',{op:'edit',name:x.name,label:name,location:x.location||'',shared:!!x.shared})
+    savedLabel=name
    }
-  }catch(e){note.textContent=e.message;button.disabled=false}
+   if(alias!==old||alias&&!x.aliasActive)await api('printers',{op:'alias',name:x.name,previous:old,alias})
+   if(save.isConnected)modal.close()
+   await refresh();toast('Namen opgeslagen')
+  }catch(e){
+   note.textContent=(savedLabel!==existing?'Printernaam opgeslagen. Netwerknaam niet gewijzigd. ':'')+e.message
+   save.disabled=false
+   await refresh()
+  }
  }
+ modal.showModal()
 }
 async function copyField(b){
  const code=b.parentElement.querySelector('code')
@@ -198,7 +244,7 @@ function printerCards(p){
   const star=base?tag('★ Standaard','blue'):S.admin?cmd('☆ Als standaard','queue'):''
   const state=tag('CUPS · '+(x.state||'Onbekend'),x.state==='Gereed'?'':'warn')
   const usb=eps?tag(p.usb?'USB verbonden':'USB afwezig',p.usb?'':'warn'):''
-  const title=esc(x.info||x.name)
+  const title=esc(x.info||x.name)+'<small style="font-weight:400;overflow-wrap:anywhere">Netwerknaam · '+esc(x.alias||x.name)+(x.alias&&!x.aliasActive?' (niet actief)':'')+'</small>'
   const details='<details class="diagnose" '+(openPanels.has(x.name)?'open':'')+' ontoggle="togglePanel(this.dataset.q,this.open)" data-q="'+esc(x.name)+'"><summary>Diagnose en geavanceerde instellingen</summary>'+
     row('Wachtrij',esc(x.name))+row('Driver',esc(x.model||'Onbekend'))+row('Server → printer',esc(x.uri||'Onbekend'))+
     (eps?row('USB-slaap',!p.usb?'Controleer de kabel en zet de Epson aan.':p.usb==='on'?'Uitgeschakeld':'Toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'Slaap toestaan':'Slaap uitschakelen',p.usb==='on'?'sleep-on':'sleep-off',0):''):'')+
@@ -209,11 +255,12 @@ function printerCards(p){
     row('Laptop → printserver',x.shared?esc(clientAddress(x).uri):'Delen staat uit',cmd('Laptop verbinden','connect'))+
     (eps?inkControl(p)+inkLevels(p):'')+
     row('Afdrukinstellingen',eps?summary():'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
-    '<div class="row"><div class="tools">'+(S.admin?cmd('Testpagina','testpage')+cmd('Configureren','edit'):'')+cmd('Historie','history')+btn('Diagnose','go(4)')+'</div></div>'+details,star)
+    '<div class="row"><div class="tools">'+(S.admin?cmd('Testpagina','testpage')+cmd('Configureren','edit'):'')+cmd('Historie','history')+btn('Diagnose','go(4)')+'</div></div>'+details,'<div class="tools">'+star+(S.admin?cmd('Naam wijzigen','names'):'')+'</div>')
  }).join('')
 }
 function printerAction(i,a){
  const x=S.status.printers[i]
+ if(a==='names'){editNames(x);return}
  if(a==='connect'){connectLaptop(x);return}
  if(a==='history'||a==='jobs'){go(a==='jobs'?2:3);queueFilter=x.name;render();return}
  if(a==='edit'||a==='remove'){printerForm(x,a);return}
@@ -362,7 +409,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.16','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.17','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
