@@ -36,15 +36,20 @@ fi
 for f in /opt/cupslink/{app.py,admin.py,index.html,unified.py,ipp_bridge.py} /etc/systemd/system/cupslink.service /etc/cupslink/lan; do
     if [[ -f "$f" ]]; then cp -a "$f" "$backup/"; fi
 done
-check_idle(){
-/usr/bin/python3 - "$state/jobs.db" "$queue" <<'PY'
-import sqlite3,sys,cups
+check_queue(){
+/usr/bin/python3 - "$state/jobs.db" "$queue" "$backup/waiting.json" <<'PY'
+import sqlite3,sys,cups,json
+from pathlib import Path
 d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
 if d.execute("PRAGMA quick_check").fetchone()[0]!='ok': sys.exit('Databasecontrole mislukt.')
 c=cups.Connection(host='/run/cups/cups.sock')
 from switch_port import check_jobs
-check_jobs(c)
-active=d.execute("SELECT id,state FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')").fetchall()
+waiting=check_jobs(c,sys.argv[2])
+record=Path(sys.argv[3])
+previous=set(json.loads(record.read_text())) if record.exists() else set()
+record.write_text(json.dumps(sorted(waiting|previous)))
+active=[(i,state) for i,state,cid,q in d.execute("SELECT id,state,cid,queue FROM jobs WHERE state IN ('Overdracht','Bij CUPS','Controle')")
+        if not (state=='Bij CUPS' and cid in waiting and q==sys.argv[2])]
 if active: sys.exit('Controleer in CUPSLink → Wachtrij → Actief · '+', '.join(f'#{i} {state}' for i,state in active))
 q=c.getPrinters().get(sys.argv[2],{})
 if not q.get('printer-is-shared') or not q.get('device-uri','').startswith('usb://EPSON/'):
@@ -52,26 +57,38 @@ if not q.get('printer-is-shared') or not q.get('device-uri','').startswith('usb:
 print('Historische CUPS-records behouden:',d.execute('SELECT count(*) FROM cups_archive').fetchone()[0])
 PY
 }
-check_idle
+check_queue
+cups_changed=no
 rollback(){
     result=$?
     trap - EXIT
     echo "Update afgebroken. Terugzetten van $backup"
-    bash ./restore-631.sh "$backup"
+    bash ./restore-631.sh "$backup" "$cups_changed"
     exit "$result"
 }
 trap rollback EXIT
 systemctl stop cupslink.service 2>/dev/null || [[ ${1:-} == --initial ]]
 cp -a "$state" "$backup/"
-check_idle
+check_queue
 cmp /etc/cups/cupsd.conf "$backup/cupsd.conf"
 install -m 644 app.py admin.py index.html ipp_bridge.py unified.py /opt/cupslink/
 install -m 644 cupslink.service /etc/systemd/system/cupslink.service
 install -m 640 -g cupslink "$backup/new-lan" /etc/cupslink/lan
 (cd /opt/cupslink && runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 -c 'import unified,dbus; print(list(unified.app.connection().getPrinters()))')
-cp -a "$backup/candidate" /etc/cups/cupsd.conf
 systemctl daemon-reload
-systemctl restart cups.service
+if ! cmp -s "$backup/candidate" /etc/cups/cupsd.conf; then
+    cmp /etc/cups/cupsd.conf "$backup/cupsd.conf"
+    check_queue
+    cups_changed=yes
+    cp -a "$backup/candidate" /etc/cups/cupsd.conf
+    systemctl restart cups.service
+fi
+/usr/bin/python3 - "$queue" "$backup/waiting.json" <<'PYTHON'
+import cups,json,sys
+from switch_port import verify_jobs
+from pathlib import Path
+verify_jobs(cups.Connection(host='/run/cups/cups.sock'),sys.argv[1],json.loads(Path(sys.argv[2]).read_text()))
+PYTHON
 systemctl start cupslink.service
 /usr/bin/python3 switch_port.py check "$addr" "$queue"
 systemctl is-active --quiet cupslink.service
@@ -94,5 +111,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.2 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.3 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

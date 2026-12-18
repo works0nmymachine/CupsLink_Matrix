@@ -228,7 +228,8 @@ class TestQueue(unittest.TestCase):
             c.getDefault.return_value=a
             with self.assertRaises(ValueError): m.retire(c,folder,links,db)
             c.getDefault.return_value=None
-            c.getJobs.side_effect=[{140:{}},{},{141:{}},{},{}]
+            waiting={141:{'job-printer-uri':'ipp://localhost/printers/'+q,'job-state':3}}
+            c.getJobs.side_effect=[{140:{}},{},{141:{'job-printer-uri':'ipp://localhost/classes/'+a}},waiting,waiting]
             with self.assertRaises(ValueError): m.retire(c,folder,links,db)
             with self.assertRaises(ValueError): m.retire(c,folder,links,db)
             c.acceptJobs.assert_called_once_with(a)

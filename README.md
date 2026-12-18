@@ -1,4 +1,4 @@
-# CUPSLink 0.2.2
+# CUPSLink 0.2.3
 
 ## Eén netwerkpoort voor Matrix
 
@@ -15,7 +15,7 @@ cd ~/docker/cupslink
 git pull --ff-only && sudo bash update-portal.sh
 ```
 
-Het script verwacht een gedeelde USB-wachtrij EPSON_XP-322_323_325_Series en een bestaande CUPSLink-database met cups_archive. Het stopt bij openstaande CUPS-taken. Het bewaart de configuratie, app en data onder /var/backups, controleert de nieuwe configuratie en herstart beide diensten. TCP 631 gaat uit. De firewallregels blijven ongewijzigd. Het script test HTTPS en vraagt de printereigenschappen op via IPP en IPPS zonder papier te verbruiken. Bij actieve detectie controleert het ook de lokale IPP-aankondiging. Bij mislukte controles tijdens de omschakeling probeert het de vorige configuratie terug te zetten.
+Het script verwacht een gedeelde USB-wachtrij EPSON_XP-322_323_325_Series en een bestaande CUPSLink-database met cups_archive. Wachtende taken op de fysieke Epson blijven in CUPS. Na de overstap controleert het script hun oorspronkelijke taaknummers en de inhoud van de geserveerde webpagina. Het bewaart de configuratie, app en data onder /var/backups, controleert de nieuwe configuratie en herstart beide diensten. TCP 631 gaat uit. De firewallregels blijven ongewijzigd. Het script test HTTPS en vraagt de printereigenschappen op via IPP en IPPS zonder papier te verbruiken. Bij actieve detectie controleert het ook de lokale IPP-aankondiging. Bij mislukte controles tijdens de omschakeling probeert het de vorige configuratie terug te zetten.
 
 Controleer **Beheer → Printers → Netwerkdetectie** en maak vanaf één apparaat één afdruk. Verander bestaande vaste adressen van 631 naar 8631. Installeer geen extra wachtrij als je het adres kunt aanpassen. Een apparaat dat uitsluitend poort 631 ondersteunt kan de nieuwe ingang niet gebruiken. Werkt de overstap niet, voer dan vanuit dezelfde map op Matrix uit
 
@@ -37,7 +37,7 @@ Onder **Beheer → Printers → Diagnose en geavanceerde instellingen** staan de
 
 Open **Beheer → Printers → Naam wijzigen**. De printernaam in CUPS geldt ook voor CUPSLink en netwerkdetectie. Een eerder ingestelde lokale CUPSLink-naam wordt genegeerd. Fedora kan de servernaam toevoegen, bijvoorbeeld `@ matrix`. Bestaande lokale wachtrijen op laptops behouden hun eigen naam. De technische wachtrijnaam en het vaste IPP-pad blijven gelijk.
 
-De update verwijdert na de verbindingscontroles de oude CUPS-groep `EPSON_XP-322_TheoMajoWifi` als connections.json deze aan de USB-Epson koppelt, de Epson het enige lid is, de groep gereed is en geen serverstandaard is. Openstaande CUPS-taken blokkeren de overstap. De back-up bevat de oorspronkelijke koppeling en gegevens om de groep opnieuw aan te maken. Oudere historie wordt onder de Epson getoond. Gebruik voor apparaten die nog naar `/classes/EPSON_XP-322_TheoMajoWifi` verwijzen het vaste printeradres bovenaan. Via CUPSLink kun je geen nieuwe aliassen aanmaken.
+De update verwijdert na de verbindingscontroles de oude CUPS-groep `EPSON_XP-322_TheoMajoWifi` als connections.json deze aan de USB-Epson koppelt, de Epson het enige lid is, de groep gereed is en geen serverstandaard is. Lopende afdrukken, onvolledige overdrachten en openstaande taken op de groep blokkeren de overstap. De back-up bevat de oorspronkelijke koppeling en gegevens om de groep opnieuw aan te maken. Oudere historie wordt onder de Epson getoond. Gebruik voor apparaten die nog naar `/classes/EPSON_XP-322_TheoMajoWifi` verwijzen het vaste printeradres bovenaan. Via CUPSLink kun je geen nieuwe aliassen aanmaken.
 
 De update wijzigt geen bestaande standaardprinter. De kaart toont of CUPS en CUPSLink dezelfde standaard gebruiken. Kies **Ook standaard op server** of **Standaard voor beide** om ze gelijk te zetten. De keuze geldt voor nieuwe opdrachten. De standaardprinter op een laptop blijft een lokale keuze.
 
@@ -93,7 +93,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.2 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.3 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

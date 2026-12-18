@@ -25,8 +25,10 @@ def retire(c,backup,links=LINKS,database=DB):
     def verify():
         if c.getClasses().get(ALIAS)!=[QUEUE] or (c.getDefault() or '').casefold()==ALIAS.casefold():
             raise ValueError('De oude groep heeft andere leden of is de serverstandaard. Controleer lpstat -t.')
-        if c.getJobs(which_jobs='not-completed',requested_attributes=['job-id']):
-            raise ValueError('Er zijn nieuwe opdrachten. Probeer later opnieuw.')
+        from switch_port import on_printer
+        jobs=c.getJobs(which_jobs='not-completed',requested_attributes=['job-id','job-printer-uri'])
+        if any(not on_printer(j,QUEUE) for j in jobs.values()):
+            raise ValueError('Controleer opdrachten voor de oude groep voordat je die verwijdert.')
     verify()
     attrs=c.getPrinterAttributes(uri='ipp://localhost/classes/'+ALIAS)
     if not attrs['printer-is-accepting-jobs'] or attrs['printer-state']!=3:

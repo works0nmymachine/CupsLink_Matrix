@@ -11,10 +11,28 @@ import subprocess
 import sys
 import time
 
-def check_jobs(c):
+def on_printer(job,queue):
+    from urllib.parse import urlsplit,unquote
+    path=urlsplit(job.get('job-printer-uri') or '').path
+    return unquote(path).rstrip('/').casefold()==('/printers/'+queue).casefold()
+
+def verify_jobs(c,queue,numbers):
+    for number in numbers:
+        job=c.getJobAttributes(number)
+        if not on_printer(job,queue) or job.get('job-state') not in (3,4,5,6,9):
+            raise SystemExit(f'Controleer CUPS #{number}. De status na de overstap is onzeker.')
+        print(f'CUPS #{number} teruggevonden op {queue}.')
+
+def check_jobs(c,queue='EPSON_XP-322_323_325_Series'):
     jobs=c.getJobs(which_jobs='not-completed',requested_attributes=[
         'job-id','job-printer-uri','job-state','job-state-reasons'])
-    if not jobs: return
+    # No resubmission. Only the original USB queue survives unchanged.
+    waiting={n for n,j in jobs.items() if on_printer(j,queue) and j.get('job-state')==3
+             and not any(r in (j.get('job-state-reasons') or []) for r in
+                         ('job-incoming','job-data-insufficient','job-transforming','job-printing'))}
+    for n in sorted(waiting): print(f'CUPS #{n} wacht op de Epson en blijft in de wachtrij.')
+    jobs={n:j for n,j in jobs.items() if n not in waiting}
+    if not jobs: return waiting
     from urllib.parse import urlsplit
     states={3:'Wacht',4:'Vastgehouden',5:'Bezig',6:'Gestopt'}
     lines=['Nog niet overgeschakeld. Deze CUPS-opdrachten staan open op de server:']
@@ -25,7 +43,7 @@ def check_jobs(c):
         detail=', '.join(r for r in reason if r!='none')
         lines.append(f"  {queue or 'CUPS'}-{number} · {states.get(j.get('job-state'),'Onbekend')}"+(' · '+detail if detail else ''))
     lines.append('Controleer op Matrix met lpstat -W not-completed -o en lpstat -p. Er is niets geannuleerd.')
-    lines.append('Voer sudo bash update-portal.sh opnieuw uit zodra de wachtrij leeg is.')
+    lines.append('Voer sudo bash update-portal.sh opnieuw uit als de gemelde blokkade is opgelost.')
     raise SystemExit(chr(10).join(lines))
 
 def internal(raw):
@@ -74,7 +92,7 @@ def probe(address,queue):
             c=http.client.HTTPSConnection(address,8631,timeout=6,context=ctx)
             c.request('GET','/')
             r=c.getresponse()
-            if r.status!=200 or b'CUPSLink' not in r.read(): raise RuntimeError('HTTPS-controle mislukt')
+            if r.status!=200 or r.read()!=Path('index.html').read_bytes(): raise RuntimeError('HTTPS-controle mislukt')
         else: c=http.client.HTTPConnection(address,8631,timeout=6)
         uri=(scheme+'://'+address+':8631'+target).encode()
         message=(struct.pack('!HHIB',0x0101,11,101,1)+attr(71,b'attributes-charset',b'utf-8')

@@ -148,6 +148,24 @@ class Config(unittest.TestCase):
         c.getJobs.return_value={}
         switch_port.check_jobs(c)
 
+    def test_keep_waiting_usb_job(self):
+        c=Mock()
+        j={'job-state':3,'job-printer-uri':'ipp://localhost/printers/Epson'}
+        c.getJobs.return_value={141:j}
+        self.assertEqual(switch_port.check_jobs(c,'Epson'),{141})
+        c.getJobAttributes.return_value=j
+        switch_port.verify_jobs(c,'Epson',[141])
+        c.getJobAttributes.assert_called_once_with(141)
+        c.printFile.assert_not_called()
+        c.cancelJob.assert_not_called()
+        for change in [{'job-state':5},{'job-state-reasons':['job-incoming']},
+                       {'job-printer-uri':'ipp://localhost/classes/Old'},{'job-printer-uri':''}]:
+            c.getJobs.return_value={141:{**j,**change}}
+            with self.assertRaises(SystemExit): switch_port.check_jobs(c,'Epson')
+        for change in [{'job-state':7},{'job-state':8},{'job-printer-uri':'ipp://localhost/printers/Other'}]:
+            c.getJobAttributes.return_value={**j,**change}
+            with self.assertRaises(SystemExit): switch_port.verify_jobs(c,'Epson',[141])
+
     def test_internal(self):
         raw='Port 631\nListen [::]:631\nListen /run/cups/cups.sock\nWebInterface Yes\n<Location />\n  Allow @LOCAL\n</Location>\n'
         after=switch_port.internal(raw)
