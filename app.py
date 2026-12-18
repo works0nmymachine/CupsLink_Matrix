@@ -32,6 +32,9 @@ with db() as d:
     CREATE TABLE IF NOT EXISTS cups_archive(
         queue TEXT,cid INTEGER,created INTEGER,local_id INTEGER,payload TEXT,imported INTEGER,
         PRIMARY KEY(queue,cid,created));
+    CREATE TABLE IF NOT EXISTS ipp_titles(
+        queue TEXT,cid INTEGER,created INTEGER,title TEXT,priority INTEGER,
+        PRIMARY KEY(queue,cid,created));
     CREATE TABLE IF NOT EXISTS events(ts INTEGER,msg TEXT);
     CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
     """)
@@ -216,6 +219,39 @@ history_fields=['job-id','job-name','job-state','job-state-message','job-printer
                 'time-at-creation','job-originating-user-name','job-originating-host-name',
                 'job-impressions-completed','job-media-sheets-completed','job-k-octets']
 
+def safe_title(value):
+    if not isinstance(value,str): return ''
+    name=value.replace('\\','/').rsplit('/',1)[-1].split('?',1)[0]
+    name=re.sub(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]',' ',name)
+    name=' '.join(name.split())[:255]
+    if name.casefold() in ('','unknown','untitled','privé','private','(null)','.','..'): return ''
+    return '' if re.fullmatch('CL-[0-9a-f]{32}',name) else name
+
+def record_title(queue,cid,created,document,job):
+    doc=safe_title(document)
+    title=doc or safe_title(job)
+    if not title: return
+    with db() as d:
+        d.execute("""INSERT INTO ipp_titles VALUES(?,?,?,?,?)
+            ON CONFLICT(queue,cid,created) DO UPDATE SET title=excluded.title,priority=excluded.priority
+            WHERE excluded.priority>ipp_titles.priority""",(queue,cid,created,title,2 if doc else 1))
+
+def admin_network_log(d,history,live,events):
+    # The local scheduler assigns IDs and creation times during submission.
+    # Do not attach stale names after a spool reset or to another queue.
+    names={}
+    for r in d.execute('SELECT * FROM ipp_titles ORDER BY created DESC'):
+        names.setdefault((r['queue'],r['cid']),[]).append(r)
+        if r['created']>=now()-2592000:
+            events.append(dict(ts=r['created'],msg=f"IPP · CUPS #{r['cid']} · {r['title']}"))
+    events.sort(key=lambda e:e['ts'],reverse=True)
+    del events[300:]
+    for item in history+live:
+        if item.get('source')=='CUPSLink': continue
+        hits=names.get((item['queue'],item['id']),[])
+        match=next((x for x in hits if abs(x['created']-item['created'])<=30),None)
+        item['name']=match['title'] if match else safe_title(item['name']) or 'Privé'
+
 def job_queue(j):
     from urllib.parse import urlsplit, unquote
     path=unquote(urlsplit(str(j.get('job-printer-uri') or '')).path)
@@ -344,6 +380,7 @@ def clean():
             if age>={'Concept':86400,'Geannuleerd':0,'Voltooid':86400*int(get(d,'days','7')),'Verstuurd':2592000,'Niet geprint':2592000,'Mislukt':2592000}[r['state']]:
                 file(r).unlink(missing_ok=True)
                 if r['state']=='Concept' or age>31536000: d.execute("DELETE FROM jobs WHERE id=?",(r['id'],))
+        d.execute("DELETE FROM ipp_titles WHERE created<?",(now()-31536000,))
         d.execute("DELETE FROM events WHERE ts<?",(now()-2592000,))
         tokens={r[0] for r in d.execute('SELECT token FROM jobs')}
         for path in root.glob('*.pdf'):
@@ -465,6 +502,12 @@ def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
         history=archived(d) if req.state.admin else []
+        events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')]
+        if req.state.admin:
+            live=[dict(j) for j in remote]
+            admin_network_log(d,history,live,events)
+        else:
+            live=[{**j,'name':'Privé','detail':''} for j in remote]
         former=get(d,'former-queue')
         if former and not any(x['name']==former for x in status.get('printers',[])):
             for r in rows:
@@ -475,7 +518,7 @@ def read(req:Request):
         view['printers']=[]
         for x in status.get('printers',[]):
             view['printers'].append(dict(x,info=x.get('info') or x['name']))
-        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=history,admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=view,remote=remote if req.state.admin else [{**j,'detail':''} for j in remote],printer=printer,demo=demo)
+        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=history,admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=events,status=view,remote=live,printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):

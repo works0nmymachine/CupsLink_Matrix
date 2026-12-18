@@ -69,7 +69,15 @@ def packet(data,authority=None,tls=False):
         if tag==3:
             out.append(tag)
             return bytes(out),end,attrs
-        if key in (b'printer-uri',b'job-uri',b'job-id') :
+        if not authority and group==1 and key in (b'job-name',b'document-name'):
+            # IPP nameWithoutLanguage / nameWithLanguage, never document bytes.
+            text=val
+            if tag==0x36:
+                i=2+int.from_bytes(val[:2],'big')
+                text=val[i+2:] if i+2<=len(val) and int.from_bytes(val[i:i+2],'big')==len(val)-i-2 else b''
+            if tag in (0x42,0x36) and text:
+                attrs.setdefault(key,text[:1024].decode('utf-8','replace'))
+        if key in (b'printer-uri',b'job-uri',b'job-id'):
             if not authority and group!=1: raise Denied('invalid target group')
             if key in attrs and not authority: raise Denied('duplicate target')
             if key==b'job-id':
@@ -127,7 +135,8 @@ def destinations(conn):
     return paths
 
 class Bridge:
-    def __init__(self,web,connection,address):
+    def __init__(self,web,connection,address,record=None):
+        self.record=record
         self.web=web
         self.connection=connection
         self.addr=address
@@ -158,6 +167,7 @@ class Bridge:
         if path.startswith('/jobs') and not jid: raise Denied('missing job')
         if queue not in destinations(self.connection()): raise Denied('not shared')
         body.seek(offset)
+        submitted=int(time.time())
         response=forward(job or queue,header,body,size-offset)
         if response[4:8]!=header[4:8]: raise OSError('Invalid CUPS response')
         result,_,reply=packet(response,self.addr+':8631',tls)
@@ -168,7 +178,20 @@ class Bridge:
             now=time.monotonic()
             if len(self.owners)>=4096:
                 self.owners={i:v for i,v in list(self.owners.items())[-3072:] if v[2]>now}
-            self.owners[number]=(ip,queue,now+86400)
+            self.owners[number]=(ip,queue,now+86400,submitted)
+        elif op==SEND and response[2]==0:
+            number=jid
+            submitted=owner[3]
+        else:
+            return result
+        if self.record:
+            try:
+                self.record(queue.rsplit('/',1)[1],number,submitted,
+                            attrs.get(b'document-name',''),attrs.get(b'job-name',''))
+            except Exception:
+                # A logging problem must never trigger resubmission of an accepted job.
+                import logging
+                logging.getLogger('uvicorn.error').warning('Naam opslaan mislukt voor CUPS #%d',number)
         return result
 
     async def __call__(self,scope,receive,send):

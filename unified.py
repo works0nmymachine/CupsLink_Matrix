@@ -146,7 +146,7 @@ async def main():
     listener=socket.create_server((address,PORT),backlog=100)
     app.start()
     threading.Thread(target=advertiser,args=(address,interface),daemon=True).start()
-    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address),network))
+    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address,app.record_title),network))
     for sig in (signal.SIGTERM,signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig,task.cancel)
     try: await task

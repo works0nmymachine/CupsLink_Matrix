@@ -30,6 +30,7 @@ class TestQueue(unittest.TestCase):
         with app.db() as d:
             d.execute('DELETE FROM jobs')
             d.execute('DELETE FROM cups_archive')
+            d.execute('DELETE FROM ipp_titles')
             d.execute('DELETE FROM settings')
         app.password('example-only-123')
         self.client=TestClient(app.app)
@@ -553,6 +554,30 @@ class TestQueue(unittest.TestCase):
         i=self.upload()
         self.assertEqual(self.client.post("/action",json=dict(a="batch",ids=[i,999],opts={})).status_code,409)
         self.assertEqual(self.rows()[0]["state"],"Concept")
+    def test_network_name_visibility(self):
+        from unittest.mock import patch
+        ts=app.now()
+        j={'job-printer-uri':'ipp://localhost/printers/Epson','job-state':5,'time-at-creation':ts}
+        with patch.object(app,'remote',[]):
+            app.update_remote({142:j})
+            app.record_title('Epson',142,ts,'','Test Page')
+            read=lambda:self.client.get('/state').json()
+            self.assertEqual(read()['remote'][0]['name'],'Test Page')
+            app.record_title('Epson',142,ts,'C:\\private\\Maart\n2026.pdf','')
+            self.assertEqual(read()['remote'][0]['name'],'Maart 2026.pdf')
+            self.assertEqual(len([e for e in read()['events'] if 'Maart 2026.pdf' in e['msg']]),1)
+            app.archive_jobs({142:{**j,'job-state':9}},['Epson'])
+            self.assertEqual(read()['archive'][0]['name'],'Maart 2026.pdf')
+            app.update_remote({142:{**j,'time-at-creation':ts+3600}})
+            self.assertEqual(read()['remote'][0]['name'],'Privé')
+            app.update_remote({142:j})
+            self.act('guest')
+            self.client.cookies.clear()
+            state=read()
+            self.assertFalse(state['admin'])
+            self.assertNotIn('Maart 2026.pdf',str(state))
+            self.assertEqual(state['remote'][0]['name'],'Privé')
+
     def test_guest(self):
         self.act('guest')
         self.client.post('/logout',json={})

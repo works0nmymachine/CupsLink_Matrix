@@ -123,6 +123,21 @@ class Unified(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.server.calls),2)
         self.assertTrue(self.server.calls[-1][2].endswith(b'test'))
 
+    async def test_document_names(self):
+        save=self.bridge.record=Mock()
+        title=field(66,b'job-name',b'Test Page')
+        self.assertEqual((await asyncio.to_thread(self.request,message(5,extra=title)))[0],200)
+        self.assertEqual(save.call_args.args[3:],('','Test Page'))
+        created=save.call_args.args[2]
+        doc='Factuur maart é.pdf'.encode()
+        extra=jobid(140)+field(54,b'document-name',b'\0\2nl'+struct.pack('!H',len(doc))+doc)
+        self.assertEqual((await asyncio.to_thread(self.request,message(6,extra=extra,payload=b'data')))[0],200)
+        self.assertEqual(save.call_args.args,('Epson',140,created,doc.decode(),''))
+        save.side_effect=OSError('DB')
+        self.assertEqual((await asyncio.to_thread(self.request,message(2,extra=title,payload=b'original')))[0],200)
+        self.assertEqual(len(self.server.calls),3)
+        self.assertTrue(self.server.calls[-1][2].endswith(b'original'))
+
     async def test_boundaries(self):
         for body,path in [(message(0x4003),'/admin/'),(message(3),'/printers/Epson'),(message(8,extra=jobid(140)),'/printers/Epson'),
                           (message(q='Secret'),'/printers/Secret'),(message(),'/printers/Other'),(message()[:-2],'/printers/Epson'),
