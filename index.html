@@ -61,7 +61,28 @@ const row=(a,b,c='')=>'<div class="row"><div class="grow"><b>'+a+'</b><small>'+b
 const pages=['Overzicht','Printen','Wachtrij','Historie','Diagnose','Instellingen','Printers']
 const finished=['Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt']
 let S,page=0,search='',busy=false,timer,seq=0
-document.body.classList.toggle('dark',localStorage.dark==='true')
+// Theme per device, like FlightWatch and TripForge: light, dark, system or auto by sunrise and sunset.
+const places={Amsterdam:[52.37,4.90],Rotterdam:[51.92,4.48],'Den Haag':[52.08,4.30],Utrecht:[52.09,5.12],Groningen:[53.22,6.57],Leeuwarden:[53.20,5.80],Zwolle:[52.52,6.08],Arnhem:[51.98,5.91],Eindhoven:[51.44,5.48],Maastricht:[50.85,5.69],Middelburg:[51.50,3.61],Brussel:[50.85,4.35],Antwerpen:[51.22,4.40]}
+const themes={light:'Licht',dark:'Donker',system:'Systeem',auto:'Automatisch'}
+if(!localStorage.theme&&localStorage.dark)localStorage.theme=localStorage.dark==='true'?'dark':'light'
+function sun(lat,lng,d=new Date()){
+ // NOAA approximation, accurate to about a minute. Pure arithmetic: no network, no location prompt.
+ let day=Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()),g=2*Math.PI/365*((day-Date.UTC(d.getFullYear(),0,1))/864e5),r=Math.PI/180
+ let eq=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g))
+ let dec=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g)
+ let cos=(Math.cos(90.833*r)-Math.sin(lat*r)*Math.sin(dec))/(Math.cos(lat*r)*Math.cos(dec)),noon=720-4*lng-eq
+ if(cos>1)return [new Date(day+noon*6e4),new Date(day+noon*6e4)]
+ if(cos<-1)return [new Date(day-864e5),new Date(day+2*864e5)]
+ let h=Math.acos(cos)/r
+ return [new Date(day+(noon-4*h)*6e4),new Date(day+(noon+4*h)*6e4)]
+}
+function theme(){
+ let t=localStorage.theme||'system',dark=t==='dark'||t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches
+ if(t==='auto'){let [up,down]=sun(...places[localStorage.place]||places.Amsterdam),n=new Date();dark=!(n>=up&&n<down)}
+ document.body.classList.toggle('dark',dark)
+}
+function setTheme(k,v){localStorage[k]=v;theme();render()}
+theme();setInterval(theme,300000);matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',theme)
 function toast(t){clearTimeout(timer);$('toast').hidden=false;$('toast').textContent=t;timer=setTimeout(()=>$('toast').hidden=true,4300)}
 async function api(url,data,name){
  let r=await fetch('/'+url,data===undefined?{}:{method:'POST',headers:{'X-CUPSLink':'1','Content-Type':name?'application/octet-stream':'application/json',...(name?{'X-Name':encodeURIComponent(name)}:{})},body:name?data:JSON.stringify(data)})
@@ -104,7 +125,7 @@ function render(){
  let p=S.status,active=S.jobs.filter(j=>![...finished,'Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>finished.includes(j.state)).reverse()
  $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
  let tabs={2:[[2,'Actief'],[3,'Historie']],5:[[6,'Printers'],[4,'Diagnose'],[5,'Instellingen']]}[group(page)]
- let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"document.body.classList.toggle('dark');localStorage.dark=document.body.classList.contains('dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+'</div>':'')
+ let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+'</div>':'')
  if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Printen werkt. Beheerknoppen zie je pas na het inloggen.',btn('Inloggen','login()','primary')))
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
@@ -130,7 +151,9 @@ function render(){
  h+=card(esc(used?.info||S.printer)+' · in gebruik',(used?row('Printer',info(used),test(used)):row('Printer niet gevonden in CUPS','Kies hieronder een andere printer of wacht tien seconden.'))+row('Standaardinstellingen',summary()+'. Geldt voor nieuwe opdrachten in CUPSLink en voor opdrachten die andere apparaten via het netwerk sturen. Een apparaat kan per opdracht een eigen keuze meesturen.',S.admin?btn('Wijzigen','setDefaults()','primary'):'')+(!used||used.uri.startsWith('usb://EPSON')?row('USB-verbinding',!p.usb?'Wacht op verbinding':p.usb==='on'?'Verbonden · automatische USB-slaap uit':'Verbonden · USB-slaap toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'USB-slaap toestaan':'USB-slaap uitzetten',p.usb==='on'?'sleep-on':'sleep-off',0):'')+row('Inkt en printermelding',p.ink?esc(p.ink.error||'Geen melding')+' · gezien '+date(p.ink.checked):esc(p.why||'Nog niet uitgelezen'),p.ink?.error?tag('Waarschuwing','warn'):'')+inkLevels(p):''))
  h+=card('Andere printers in CUPS',others.map(x=>row(esc(x.info||x.name),info(x),'<span class="row" style="padding:0;gap:6px">'+test(x)+(S.admin?btn('Gebruik deze',"action('queue',0,{v:'"+esc(x.name)+"'})"):'')+'</span>')).join('')||row('Geen andere printers','Een nieuwe printer voeg je toe in CUPS. Daarna verschijnt hij hier.'))
  }
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.8','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
+ h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.9','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}

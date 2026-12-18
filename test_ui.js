@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert')
 const script=fs.readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]
 const els={main:{},nav:{},modal:{}}
-const sandbox={document:{body:{classList:{toggle(){}}},getElementById:k=>els[k],activeElement:{}},localStorage:{},scrollTo(){},setInterval(){}}
+const sandbox={document:{body:{classList:{toggle(){},contains(){return false}}},getElementById:k=>els[k],activeElement:{}},localStorage:{},scrollTo(){},matchMedia:()=>({matches:false}),setInterval(){}}
 vm.runInNewContext(script.split('refresh();setInterval')[0]+
 `S={admin:true,jobs:['Wacht','Bij CUPS','Controle','Gepauzeerd','Voltooid','Niet geprint','Verstuurd','Concept'].map((state,id)=>({state,id,name:'<img onerror=alert()>',available:true})),status:{config:'test'},remote:[],events:[]}
 S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
