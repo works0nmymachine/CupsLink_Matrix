@@ -33,8 +33,21 @@ def usb_sleep(mode,rule=Path('/etc/udev/rules.d/99-cupslink-usb.rules'),devices=
         dev=path.parent
         if path.read_text().strip()=='04b8' and (dev/'idProduct').read_text().strip()=='08bf': (dev/'power/control').write_text(mode)
     print('USB-slaap '+('toegestaan' if mode=='auto' else 'uitgeschakeld'))
+def defaults(args,ppds=Path('/etc/cups/ppd')):
+    # Only options and values that the queue's own PPD offers.
+    queue,*opts=args or ['']
+    ppd=ppds/(queue+'.ppd')
+    if not re.fullmatch(r'[\w.-]{1,127}',queue) or not ppd.is_file(): return print('Onbekende printer')
+    text=ppd.read_text(errors='replace')
+    cmd=['/usr/sbin/lpadmin','-p',queue]
+    for o in opts:
+        k,_,v=o.partition('=')
+        if k not in ('PageSize','MediaType','Ink') or not re.fullmatch(r'[\w.-]{1,40}',v) or not re.search(r'(?m)^\*'+k+' '+re.escape(v)+'[/:]',text): return print('Printer kent '+o[:60]+' niet')
+        cmd+=['-o',k+'='+v]
+    return run(*cmd)
 if __name__=='__main__':
-    a=sys.stdin.readline(32).strip()
+    a=sys.stdin.readline(256).strip()
+    if a.startswith('defaults '): defaults(a.split()[1:])
     if a=='check': run('/usr/sbin/cupsd','-t')
     if a=='fix': fix()
     if a=='enable': run('/usr/sbin/cupsenable','EPSON_XP-322_323_325_Series')

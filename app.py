@@ -133,7 +133,9 @@ def inspect(p,jobs,connected):
     if now()-status.get('asked',0)<pause: return None
     status['asked']=now()
     look=probe()
-    if look: status['ink']=look
+    if look:
+        status['ink']=status['last']=look
+        with db() as d: put(d,'ink',json.dumps(look))
     return look
 def stuck(p,jobs):
     # A printer in error can keep the USB backend waiting after its job has ended.
@@ -209,7 +211,11 @@ def clean():
             if path.stem not in tokens: path.unlink(missing_ok=True)
 
 def worker():
+    global printer
     previous=None
+    with db() as d:
+        status['last']=json.loads(get(d,'ink') or 'null')
+        printer=get(d,'queue') or printer
     n=0
     while True:
         try:
@@ -222,6 +228,7 @@ def worker():
                 try: status['config']='Ongeldige regel in de CUPS-configuratie' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
                 except OSError: status['config']='Configuratie niet leesbaar'
             c=connection()
+            if n%10==1: status['printers']=printers(c)
             p=c.getPrinterAttributes(printer)
             status.update(cups=True,ready=p.get('printer-is-accepting-jobs'),device={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(p.get('printer-state'),'Onbekend'),info='' if 'exited with no errors' in p.get('printer-state-message','') else p.get('printer-state-message',''),reason=p.get('printer-state-reasons',[]),error='')
             jobs=c.getJobs(which_jobs='all',requested_attributes=['job-name','job-state','job-state-message','job-printer-uri','time-at-creation'])
@@ -235,9 +242,12 @@ def worker():
             previous=key
         time.sleep(5)
 
+def printers(c):
+    return [dict(name=k,info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
+
 @app.on_event("startup")
 def start():
-    if demo: status.update(usb='',cups=True,device='Gereed',ready=True,space=8192,avahi=True,config='',info='',reason=[])
+    if demo: status.update(printers=[dict(name=printer,info='EPSON XP-322',model='Epson XP-320 Series - epson-inkjet-printer-escpr',uri='usb://EPSON/XP-322%20323%20325%20Series',state='Gereed',shared=True)],usb='',cups=True,device='Gereed',ready=True,space=8192,avahi=True,config='',info='',reason=[])
     else: threading.Thread(target=worker,daemon=True).start()
 
 @app.middleware('http')
@@ -385,11 +395,21 @@ def act(req:Request,data:dict):
             put(d,a,'0' if get(d,a)=='1' else '1')
             event(d,('Gasttoegang' if a=='guest' else 'Wachtrij pauzeren')+' · '+('aan' if get(d,a)=='1' else 'uit'))
             return True
+        if a=='queue':
+            if data.get('v') not in [x['name'] for x in status.get('printers') or []]: raise HTTPException(400,'Onbekende printer')
+            global printer
+            printer=data['v']
+            put(d,'queue',printer)
+            event(d,'Printer gekozen · '+printer)
+            return True
         if a=='defaults':
             opts=validate(data.get('opts'),1)
             if not set(opts)<={'PageSize','MediaType','Ink','fit-to-page'}: raise HTTPException(400,'Ongeldige standaardinstelling')
+            # The CUPS queue default also covers jobs from other computers on the network.
+            result='' if demo else helper(' '.join(['defaults',printer]+[k+'='+opts[k] for k in ('PageSize','MediaType','Ink')]))
+            if 'Gelukt' not in result and not demo: raise HTTPException(409,'CUPS weigerde de standaard: '+result.strip()[:200])
             put(d,'defaults',json.dumps(opts))
-            event(d,'Standaard printinstellingen gewijzigd')
+            event(d,'Standaardinstellingen opgeslagen voor CUPSLink en de CUPS-wachtrij')
             return True
         if a=='days' and str(data.get('v')) in ['0','1','7','30']:
             put(d,'days',str(data['v']))

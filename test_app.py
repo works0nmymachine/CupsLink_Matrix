@@ -1,4 +1,5 @@
 import os,tempfile,unittest,io
+from pathlib import Path
 from fastapi.testclient import TestClient
 from PIL import Image
 tmp=tempfile.TemporaryDirectory()
@@ -172,6 +173,20 @@ class TestQueue(unittest.TestCase):
         self.act('black',first)
         app.cycle(self.c,self.p,{},True)
         self.assertEqual(len(sent),1)
+    def test_queue_defaults(self):
+        import tempfile,admin
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp,'Q.ppd').write_text('*PageSize A4/A4: ""\n*MediaType PLAIN_NORMAL/Plain: ""\n*Ink MONO/Mono: ""\n')
+            calls=[]
+            old=admin.run
+            admin.run=lambda *a: calls.append(a) or True
+            try:
+                admin.defaults(['Q','PageSize=A4','MediaType=PLAIN_NORMAL','Ink=MONO'],Path(tmp))
+                self.assertEqual(calls[-1],('/usr/sbin/lpadmin','-p','Q','-o','PageSize=A4','-o','MediaType=PLAIN_NORMAL','-o','Ink=MONO'))
+                for bad in (['Q','Ink=COLOR'],['Q','Duplex=None'],['../x','Ink=MONO'],['Nope','Ink=MONO'],['Q','Ink=MONO;rm']):
+                    admin.defaults(bad,Path(tmp))
+                self.assertEqual(len(calls),1)
+            finally: admin.run=old
     def test_leave_d4(self):
         import socket
         a,b=socket.socketpair()
