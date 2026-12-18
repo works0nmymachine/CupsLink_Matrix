@@ -1,6 +1,35 @@
-# CUPSLink 0.1.14
+# CUPSLink 0.1.15
 
-## Bijwerken vanaf 0.1.12 of 0.1.13
+## Printer toevoegen
+
+Ga als beheerder naar **Beheer → Printers → Printer toevoegen**. Kies een gevonden USB- of IPP-printer of voer zelf het lokale IPv4-adres, de hostnaam of een IPP(S)-URI in. Een los adres krijgt standaard het pad `/ipp/print`. Gebruik voor een ander pad de volledige URI uit de printerhandleiding. De server accepteert particuliere IPv4-netwerken en poorten 631 en 443.
+
+1. Klik op **Verbinding testen**. Voor USB controleert CUPSLink of CUPS het apparaat ziet. Voor IPP vraagt de app de printerkenmerken op. Dit verbruikt geen papier.
+2. Geef de wachtrij een unieke naam. De weergavenaam en locatie kun je later wijzigen via **Configureren**. De technische naam blijft behouden voor de koppeling met bestaande opdrachten. Gebruik voor de oorspronkelijke Epson de bestaande wachtrij.
+3. Kies IPP Everywhere bij een compatibele netwerkprinter of zoek een geïnstalleerde driver op modelnummer. Zet delen alleen aan als andere apparaten de wachtrij via CUPS mogen gebruiken. Dit staat los van gasttoegang tot het portaal.
+4. Kies **Toevoegen**. Controleer de nieuwe kaart en gebruik **Testpagina** voor één echte afdruk. De ster wijzigt de standaard voor nieuwe opdrachten in CUPSLink. De systeemstandaard blijft ongewijzigd.
+
+Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de wachtrij en de optie om de wachtrij te verwijderen. Controleer voor verwijdering dat er geen actieve opdrachten zijn en voorkom dat andere apparaten tijdens de wijziging nieuwe opdrachten indienen. Opgeslagen historie blijft bestaan. Een andere printer kiezen maakt de Epson niet fysiek los van USB.
+
+## Als het niet werkt
+
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.1.15 actief is.
+- **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
+- **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
+- **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.
+- **Geen afdruk** — Controleer `lpstat -t`, papier, cartridges en het printerdisplay. Kijk eerst bij Wachtrij en Historie of de opdracht nog loopt. Herhaal een onzekere afdruk niet blind.
+- **Time-out bij opslaan** — Vernieuw de pagina en controleer met `lpstat -v` of CUPS de printer toch heeft aangemaakt voordat je opnieuw probeert.
+- **Portal of beheerfunctie onbereikbaar** — Voer op de Ubuntu-server uit
+
+```bash
+systemctl status cupslink cupslink-admin.socket cups --no-pager
+sudo journalctl -u cupslink -u 'cupslink-admin@*' -n 40 --no-pager
+sudo tail -30 /var/log/cups/error_log
+```
+
+Als CUPSLink of de beheersocket gestopt is, start de ontbrekende dienst met `sudo systemctl start cupslink-admin.socket cupslink.service`. Bij een mislukte update staat het pad naar de back-up in de terminal. Controleer het versienummer en de logs. Deel geen wachtwoorden, certificaatsleutels of privé-documentnamen.
+
+## Bijwerken vanaf 0.1.12 t/m 0.1.14
 
 Voer in de projectmap `git pull --ff-only && sudo bash update-portal.sh` uit wanneer er geen actieve afdruk is. Het script stopt alleen CUPSLink, maakt een afgeschermde back-up en voegt de printer aan de lokale opdrachten toe. Er is geen nieuwe historie-import nodig. Bestaande opdrachten krijgen de gekoppelde archiefprinter of, als die ontbreekt, de tot nu toe ingestelde printer.
 

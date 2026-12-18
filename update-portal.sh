@@ -3,6 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo 'Gebruik sudo bash update-portal.sh'; exit 1; }
 systemctl is-active --quiet cupslink.service
+if [[ ! -x /usr/bin/ippfind || ! -x /usr/bin/ipptool || ! -r /usr/share/cups/ipptool/get-printer-attributes.test ]]; then
+    apt-get update
+    apt-get install -y --no-install-recommends cups-ipp-utils
+fi
 state=/var/lib/cupslink
 [[ -s $state/jobs.db && -f /opt/cupslink/app.py ]]
 umask 077
@@ -10,7 +14,7 @@ backup=$(mktemp -d /var/backups/cupslink-XXXXXXXX)
 echo "Back-up in $backup"
 systemctl stop cupslink.service
 trap 'systemctl start cupslink.service' EXIT
-cp -a "$state" /opt/cupslink/app.py /opt/cupslink/index.html "$backup/"
+cp -a "$state" /opt/cupslink/app.py /opt/cupslink/index.html /opt/cupslink/admin.py "$backup/"
 python3 - "$state/jobs.db" <<'PY'
 import sqlite3,sys
 d=sqlite3.connect(sys.argv[1])
@@ -18,14 +22,14 @@ if d.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('Overdracht','Bij CUPS',
     sys.exit("Controleer eerst de actieve CUPSLink-opdracht en probeer dan opnieuw.")
 PY
 rollback(){
-    cp -a "$backup/app.py" "$backup/index.html" /opt/cupslink/
+    cp -a "$backup/app.py" "$backup/index.html" "$backup/admin.py" /opt/cupslink/
     echo 'Vorige appbestanden teruggezet. De bestaande wachtrij is behouden.'
 }
 trap rollback ERR
-install -m 644 app.py index.html /opt/cupslink/
+install -m 644 app.py admin.py index.html /opt/cupslink/
 cd /opt/cupslink
 runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 - <<'PY'
-import app
+import app,admin
 with app.db() as d:
     if 'queue' not in {r[1] for r in d.execute('PRAGMA table_info(jobs)')}:
         raise SystemExit('Printerveld ontbreekt.')
@@ -43,4 +47,4 @@ if ! systemctl start cupslink.service || ! sleep 3 || ! systemctl is-active --qu
     systemctl start cupslink.service
     exit 1
 fi
-echo 'CUPSLink 0.1.14 actief. Vernieuw de pagina.'
+echo 'CUPSLink 0.1.15 actief. Vernieuw de pagina.'

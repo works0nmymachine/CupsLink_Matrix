@@ -381,7 +381,7 @@ def worker():
         time.sleep(5)
 
 def printers(c):
-    return [dict(name=k,info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
+    return [dict(name=k,location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
 
 @app.on_event("startup")
 def start():
@@ -498,11 +498,83 @@ def helper(action):
     import socket
     try:
         with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(12)
+            s.settimeout(37 if action.startswith('printer ') else 12)
             s.connect('/run/cupslink-admin.sock')
             s.sendall(action.encode()+b'\n')
             return s.makefile().read()
     except OSError: raise HTTPException(503,'Lokale beheerfunctie niet beschikbaar')
+
+def printer_command(data):
+    raw=helper('printer '+json.dumps(data,ensure_ascii=True))
+    try: result=json.loads(raw)
+    except ValueError: raise HTTPException(503,'Geen antwoord van de beheerfunctie. Controleer cupslink-admin.socket en de versie van admin.py.')
+    if 'error' in result: raise HTTPException(409,result['error'])
+    return result['result']
+
+def discover():
+    found=[]
+    warnings=[]
+    try: found.extend(printer_command({'op':'usb'}))
+    except HTTPException as e: warnings.append(e.detail)
+    try:
+        p=subprocess.run(['/usr/bin/ippfind','-T','4','_ipp._tcp','_ipps._tcp','--print'],capture_output=True,timeout=8,text=True)
+        if p.returncode>1: warnings.append('Netwerkdetectie mislukt. Controleer Avahi via Diagnose.')
+        for uri in p.stdout.splitlines()[:60]:
+            if uri.startswith(('ipp://','ipps://')) and '/printers/' not in uri:
+                found.append(uri.strip())
+    except (OSError,subprocess.TimeoutExpired): warnings.append('Controleer of cups-ipp-utils is geïnstalleerd.')
+    return dict(devices=sorted(set(found)),warnings=warnings)
+
+def verify_printer(uri):
+    from admin import network_uri
+    if uri.startswith('usb://'):
+        if uri not in printer_command({'op':'usb'}):
+            raise HTTPException(409,'USB-printer ontbreekt. Zet de printer aan en kies Opnieuw zoeken.')
+        return uri
+    try:
+        uri=network_uri(uri)
+        p=subprocess.run(['/usr/bin/ipptool','-T','5','-t',uri,'/usr/share/cups/ipptool/get-printer-attributes.test'],
+                         capture_output=True,timeout=10)
+        if p.returncode: raise HTTPException(409,'Geen geldige IPP-reactie. Controleer het adres, het printerpad en of IPP aanstaat.')
+    except ValueError as exc: raise HTTPException(400,str(exc))
+    except FileNotFoundError: raise HTTPException(503,'Installeer cups-ipp-utils op de server.')
+    except (OSError,subprocess.TimeoutExpired): raise HTTPException(409,'Printer reageert niet. Controleer de verbinding en probeer opnieuw.')
+    return uri
+
+printer_lock=threading.Lock()
+
+@app.post('/printers')
+def printer_admin(req:Request,data:dict):
+    global printer
+    if not req.state.admin: raise HTTPException(403,'Log in als beheerder.')
+    if demo: raise HTTPException(409,'Printerbeheer is uitgeschakeld in de demo.')
+    op=data.get('op')
+    if op=='discover': return discover()
+    if op=='drivers': return printer_command({'op':'drivers'})
+    if op not in ('verify','add','edit','remove'): raise HTTPException(400,'Onbekende actie')
+    if op in ('verify','add'):
+        data['uri']=verify_printer(str(data.get('uri','')))
+        if op=='verify': return {'uri':data['uri']}
+    name=data.get('name')
+    if not isinstance(name,str) or not name: raise HTTPException(400,'Vul de wachtrijnaam in.')
+    with printer_lock:
+        if op=='remove':
+            with db() as d:
+                if name==printer: raise HTTPException(409,'Kies eerst een andere standaardprinter met de ster.')
+                if d.execute("SELECT 1 FROM jobs WHERE queue=? AND state NOT IN ('Voltooid','Verstuurd','Niet geprint','Geannuleerd','Mislukt')",(name,)).fetchone():
+                    raise HTTPException(409,'Er zijn nog concepten of opdrachten. Kies daarvoor eerst een andere printer.')
+                printer_command(data)
+                status['printers']=[x for x in status.get('printers',[]) if x['name']!=name]
+        else:
+            printer_command(data)
+        with db() as d:
+            if op!='remove' and data.get('standard') is True:
+                printer=name
+                put(d,'queue',name)
+            event(d,{'add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
+        try: status['printers']=printers(connection())
+        except Exception: pass
+    return True
 
 def set_job_options(d,r,data):
     target=data.get('queue',r['queue'])

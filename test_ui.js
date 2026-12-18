@@ -9,13 +9,24 @@ go(0);checkHistory(main.innerHTML)
 go(3);checkAll(main.innerHTML)
 S.printer=S.epson='Epson';S.status.printers=[{name:'Epson'},{name:'Laser'}]
 S.archive[0].queue='Laser'
+go(6);cards(main.innerHTML)
+S.admin=false;go(6);guestCards(main.innerHTML);S.admin=true
+help(helpPrinter())
 go(1);checkPicker(main.innerHTML)
 queueFilter='Laser';go(2);queueFilter='Laser';go(3);checkFiltered(main.innerHTML)
 queueFilter='';S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
-for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,checkPicker(h){assert(h.includes('value="Epson" selected'));assert(h.includes('value="Laser"'))},
+for(let i=0;i<7;i++){go(i);check(i,main.innerHTML,ink)}}`,{...sandbox,cards(h){
+ assert(h.includes('Printer toevoegen'))
+ assert.equal((h.match(/class="diagnose"/g)||[]).length,2)
+ assert.equal((h.match(/>Inkt opnieuw uitlezen</g)||[]).length,1)
+ assert(!h.includes('Andere printers in CUPS'))
+ assert(h.indexOf('Epson')<h.indexOf('Laser'))
+},guestCards(h){assert(!h.includes('Printer toevoegen'));assert(!h.includes('Verwijderen'))},
+help(h){for(const k of ['USB','Netwerk','Driver','IPP-test'])assert(h.includes(k))},
+checkPicker(h){assert(h.includes('value="Epson" selected'));assert(h.includes('value="Laser"'))},
 checkFiltered(h){assert(h.includes('Printhistorie · 1<'));assert(h.includes('Laser · CUPS #1'))},
 checkHistory(h){
  assert(h.includes('Printhistorie · 139'))

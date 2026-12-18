@@ -46,6 +46,70 @@ class TestQueue(unittest.TestCase):
     def act(self,a,i=None,opts={}):
         return self.client.post('/action',json=dict(a=a,id=i,opts=opts))
     def rows(self): return self.client.get('/state').json()['jobs']
+    def test_printer_access(self):
+        from unittest.mock import patch
+        with patch.object(app,'demo',False),patch.object(app,'printer_command') as cmd:
+            self.act('guest')
+            self.client.post('/logout',json={})
+            for op in ('add','edit','discover','remove','verify','drivers'):
+                self.assertEqual(self.client.post('/printers',json={'op':op}).status_code,403)
+            cmd.assert_not_called()
+
+    def test_manage_api(self):
+        from unittest.mock import patch
+        post=lambda **data:self.client.post('/printers',json=data)
+        with patch.object(app,'demo',False),patch.object(app,'connection') as conn,patch.object(app,'printer_command',return_value=True) as cmd,patch.object(app,'verify_printer',return_value='usb://M/P') as verify:
+            conn.return_value.getPrinters.return_value={'Laser':{'printer-info':'Office'}}
+            self.assertEqual(post(op='add',name='Laser',uri='usb://M/P',driver='test').status_code,200)
+            verify.assert_called_once()
+            self.assertEqual(app.status['printers'][0]['info'],'Office')
+            self.assertEqual(post(op='edit',name='Laser',label='Test').status_code,200)
+            self.assertEqual(post(op='remove',name=app.printer).status_code,409)
+            i=self.upload()
+            with app.db() as d: d.execute("UPDATE jobs SET queue='Laser' WHERE id=?",(i,))
+            self.assertEqual(post(op='remove',name='Laser',confirm='Laser').status_code,409)
+            self.assertEqual(cmd.call_count,2)
+
+    def test_manage_helper(self):
+        import admin,sys,io
+        from unittest.mock import patch,Mock
+        cups=Mock()
+        c=cups.Connection.return_value
+        c.getPrinters.return_value={'Office':{'device-uri':'usb://A/B'}}
+        c.getClasses.return_value={}
+        c.getJobs.return_value={}
+        c.getDefault.return_value='Office'
+        with patch.dict(sys.modules,{'cups':cups}),patch('builtins.open',side_effect=lambda *a:io.StringIO()),patch('fcntl.flock'),patch.object(admin,'usb_devices',return_value=['usb://C/D','usb://A/B']),patch.object(admin,'drivers',return_value={'model.ppd':'Brand'}),patch.object(admin.subprocess,'run') as run:
+            run.return_value.returncode=0
+            new=dict(op='add',name='Kitchen',label='Keuken',uri='usb://C/D',driver='model.ppd',shared=True)
+            for args in [dict(name='office'),dict(name='-p'),dict(driver='/tmp/test'),dict(driver='everywhere'),dict(uri='usb://A/B'),dict(uri='usb://unknown')]:
+                with self.assertRaises(ValueError): admin.manage({**new,**args})
+            with self.assertRaises(ValueError): admin.manage(dict(op='remove',name='Office',confirm='Office'))
+            run.assert_not_called()
+            self.assertTrue(admin.manage(new))
+            self.assertIn('printer-is-shared=true',run.call_args.args[0])
+            self.assertTrue(admin.manage(dict(op='edit',name='Office',label='Study')))
+            self.assertNotIn('-v',run.call_args.args[0])
+            c.getDefault.return_value=None
+            c.getJobs.return_value={7:{'job-printer-uri':'ipp://localhost/printers/Office'}}
+            with self.assertRaises(ValueError): admin.manage(dict(op='remove',name='Office',confirm='Office'))
+            c.getJobs.return_value={}
+            with self.assertRaises(ValueError): admin.manage(dict(op='remove',name='Office',confirm='Other'))
+            self.assertTrue(admin.manage(dict(op='remove',name='Office',confirm='Office')))
+            self.assertEqual(run.call_args.args[0],['/usr/sbin/lpadmin','-x','Office'])
+
+    def test_network_printer(self):
+        import admin
+        from unittest.mock import patch
+        with patch.object(admin.subprocess,'check_output',return_value='192.168.10.1 '):
+            self.assertEqual(admin.network_uri('192.168.10.2'),'ipp://192.168.10.2/ipp/print')
+            for uri in ['file:///tmp/x','ipp://u:p@printer','127.0.0.1','192.168.10.1','192.168.10.3:8080','169.254.169.254','1.1.1.1']:
+                with self.assertRaises(ValueError): admin.network_uri(uri)
+            with patch.object(admin.subprocess,'run') as run:
+                run.return_value.returncode=1
+                with self.assertRaises(app.HTTPException): app.verify_printer('192.168.10.2')
+                run.return_value.returncode=0
+                self.assertEqual(app.verify_printer('192.168.10.2'),'ipp://192.168.10.2/ipp/print')
     def test_manual_ink_after_timeout(self):
         from unittest.mock import patch
         app.status.update(usb='on',printers=[{'name':app.epson}],blocked=True,on=app.now(),ink=None)

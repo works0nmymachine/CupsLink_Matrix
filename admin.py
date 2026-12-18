@@ -45,8 +45,95 @@ def defaults(args,ppds=Path('/etc/cups/ppd')):
         if k not in ('PageSize','MediaType','Ink') or not re.fullmatch(r'[\w.-]{1,40}',v) or not re.search(r'(?m)^\*'+k+' '+re.escape(v)+'[/:]',text): return print('Printer kent '+o[:60]+' niet')
         cmd+=['-o',k+'='+v]
     return run(*cmd)
+import json
+from urllib.parse import urlsplit,unquote
+
+def network_uri(value):
+    import socket,ipaddress
+    value=value.strip()
+    if '://' not in value:
+        value='ipp://'+value+('/ipp/print' if '/' not in value else '')
+    if len(value)>512 or not re.fullmatch(r'[A-Za-z0-9._:/%~-]+',value):
+        raise ValueError('Gebruik een IP-adres, hostnaam of IPP-adres zonder wachtwoord.')
+    u=urlsplit(value)
+    if u.scheme not in ('ipp','ipps') or not u.hostname or u.port not in (None,631,443):
+        raise ValueError('Gebruik ipp:// of ipps:// met poort 631 of 443.')
+    try:
+        hosts={ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(u.hostname,None,socket.AF_INET)}
+    except socket.gaierror:
+        raise ValueError('Naam niet gevonden. Gebruik het IPv4-adres op het netwerkscherm van de printer.')
+    lans=[ipaddress.ip_network(x) for x in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+    local=set(subprocess.check_output(['/usr/bin/hostname','-I'],timeout=3,text=True).split())
+    if not hosts or any(str(ip) in local or not any(ip in net for net in lans) for ip in hosts):
+        raise ValueError('Gebruik het lokale adres van de fysieke printer. Het adres van de printserver kan een lus veroorzaken.')
+    path=u.path if u.path and u.path!='/' else '/ipp/print'
+    if any(ord(x)<32 for x in unquote(path)): raise ValueError('Ongeldig printerpad.')
+    return u.scheme+'://'+u.netloc+path
+
+def usb_devices():
+    output=subprocess.check_output(['/usr/sbin/lpinfo','--timeout','5','--include-schemes','usb','-v'],text=True,timeout=9)
+    return [s.split()[1] for s in output.splitlines() if s.startswith('direct usb://')]
+
+def drivers():
+    result=subprocess.check_output(['/usr/sbin/lpinfo','-m'],text=True,errors='replace',timeout=14)
+    return {k:v for line in result.splitlines() for k,_,v in [line.partition(' ')]
+            if v and k not in ('raw','everywhere') and not k.startswith(('/','-','driverless:')) and '..' not in k}
+
+def clean_label(value):
+    if not isinstance(value,str) or len(value)>100 or any(ord(x)<32 for x in value):
+        raise ValueError('Gebruik maximaal 100 tekens op één regel.')
+    return value.strip()
+
+def manage(data):
+    import cups,fcntl
+    op=data['op']
+    if op=='usb': return usb_devices()
+    if op=='drivers': return drivers()
+    name=data['name']
+    if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,126}',name):
+        raise ValueError('Gebruik voor de wachtrij letters, cijfers, punten, streepjes of underscores.')
+    with open('/run/cupslink-printer.lock','w') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        c=cups.Connection(host='/run/cups/cups.sock')
+        current=c.getPrinters()
+        args=['/usr/sbin/lpadmin','-p',name]
+        if op=='add':
+            uri=data['uri']
+            if name.casefold() in {k.casefold() for k in [*current,*c.getClasses()]}:
+                raise ValueError('Deze wachtrijnaam bestaat al. Kies een andere naam.')
+            usb=uri.startswith('usb://')
+            if usb:
+                if uri not in usb_devices(): raise ValueError('USB-apparaat niet gevonden. Controleer de kabel en zoek opnieuw.')
+            else:
+                uri=network_uri(uri)
+            if any(x.get('device-uri')==uri for x in current.values()):
+                raise ValueError('Deze printer heeft al een wachtrij. Gebruik de bestaande printerkaart.')
+            model=data['driver']
+            if model=='everywhere':
+                if usb: raise ValueError('Kies voor USB de driver van jouw model.')
+            elif model not in drivers(): raise ValueError('Driver niet geïnstalleerd. Kies een model uit de lijst.')
+            args+=['-E','-v',uri,'-m',model]
+        elif name not in current: raise ValueError('Printer ontbreekt. Vernieuw de pagina.')
+        elif op=='remove':
+            if data.get('confirm')!=name: raise ValueError('Bevestig de exacte wachtrijnaam.')
+            if c.getDefault()==name: raise ValueError('Kies eerst een andere systeemstandaard in CUPS met lpadmin -d NAAM.')
+            jobs=c.getJobs(which_jobs='not-completed',requested_attributes=['job-id','job-printer-uri'])
+            if any(not j.get('job-printer-uri') or unquote(j['job-printer-uri']).rstrip('/').split('/')[-1].casefold()==name.casefold() for j in jobs.values()):
+                raise ValueError('CUPS heeft nog actieve opdrachten. Controleer de wachtrij.')
+            args=['/usr/sbin/lpadmin','-x',name]
+        elif op!='edit': raise ValueError('Onbekende actie')
+        if op!='remove':
+            args+=['-D',clean_label(data.get('label','')) or name,'-L',clean_label(data.get('location','')),
+                   '-o','printer-is-shared='+('true' if data.get('shared') is True else 'false')]
+        result=subprocess.run(args,capture_output=True,text=True,timeout=15)
+        if result.returncode: raise ValueError((result.stderr or 'CUPS weigerde de wijziging')[:350])
+        return True
+
 if __name__=='__main__':
-    a=sys.stdin.readline(256).strip()
+    a=sys.stdin.readline(8192).strip()
+    if a.startswith('printer '):
+        try: print(json.dumps({'result':manage(json.loads(a[8:]))}))
+        except Exception as exc: print(json.dumps({'error':str(exc)[:400]}))
     if a.startswith('defaults '): defaults(a.split()[1:])
     if a=='check': run('/usr/sbin/cupsd','-t')
     if a=='fix': fix()
