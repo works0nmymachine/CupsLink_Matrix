@@ -27,11 +27,14 @@ guide(h,path){
  const labels=['Windows 11 en 10','macOS','Fedora','Ubuntu','Debian','Linux Mint','Arch Linux','openSUSE']
  const positions=labels.map(x=>h.indexOf('<summary>'+x))
  assert(positions.every((p,i)=>p>=0&&(!i||p>positions[i-1])))
- assert(h.includes('http://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/'+path))
+ assert(h.includes('http://192.168.10.1:631/'+path));assert(h.includes('ipp://192.168.10.1:631/printers/Epson'))
  const fedora=h.slice(positions[2],positions[3])
  assert(fedora.includes('Use IPP Everywhere™')&&fedora.includes('XP-340')&&fedora.includes('Save'))
  assert(fedora.includes('IPP Everywhere werkt niet?')&&fedora.includes('-m everywhere'))
  assert(fedora.includes('ipp://192.168.10.1:631/printers/Epson'))
+ assert(fedora.includes('Unable to create PPD')&&fedora.includes('lpstat -h 192.168.10.1:631 -p -c'))
+ assert(!fedora.includes('/classes/Thuis'))
+ assert(fedora.includes("ipp://192.168.10.1:631/printers/Epson")&&fedora.includes('Queue Name'))
  assert(!h.includes('Verbindingsnaam aanpassen'))
 },
 cards(h){assert(h.includes('Naam wijzigen'));assert(h.includes('Netwerknaam · Epson'));assert(h.includes('Laptop verbinden'));assert(h.includes('Server → printer'))
