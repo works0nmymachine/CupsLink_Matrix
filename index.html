@@ -1,11 +1,11 @@
-<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CUPSLink · Printbeheer</title>
+<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CUPSLink · Printbeheer</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232558ce'/%3E%3Crect x='20' y='9' width='24' height='14' rx='2' fill='%23fff'/%3E%3Crect x='9' y='21' width='46' height='23' rx='5' fill='%23fff'/%3E%3Ccircle cx='46' cy='29' r='2.5' fill='%232558ce'/%3E%3Crect x='18' y='35' width='28' height='20' rx='2' fill='%2374ead1'/%3E%3Cpath d='M24 42h16M24 48h10' stroke='%2317243a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box} :root{--bg:#f4f6fa;--card:white;--ink:#17243a;--sub:#5e6d82;--line:#dde4ec;--blue:#2558ce;--tint:#eaf0ff;--green:#067655;--ok:#dcf7ed;--amber:#985009;--red:#c42b2b;--warn:#fff1d8;color-scheme:light}
 .dark{--bg:#101822;--card:#1a2535;--ink:#edf3ff;--sub:#a9bbd3;--line:#324255;--blue:#9abaff;--tint:#263b61;--green:#6fe0b1;--ok:#153e37;--warn:#45351e;--amber:#ffc779;--red:#ff8a8a;color-scheme:dark}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
 aside{background:#122139;color:white;width:212px;position:fixed;inset:0 auto 0 0;padding:26px 15px;display:flex;flex-direction:column;gap:6px}
 b{font-weight:620}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.8px}h2{font-size:16px;letter-spacing:-.25px}
-.logo{font-size:21px;letter-spacing:-.8px;display:flex;align-items:center;gap:9px;margin:0 10px 24px}.logo i{color:#74ead1;font-style:normal}
+.logo{font-size:21px;letter-spacing:-.8px;display:flex;align-items:center;gap:9px;margin:0 10px 24px}.logo i{color:#74ead1;font-style:normal}.mark{width:30px;height:30px;flex:none;display:block}.mlogo{display:none}
 button,input,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 11px;background:var(--card);color:inherit;max-width:100%}
 button{cursor:pointer;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:20px}
 button:hover{border-color:var(--blue);color:var(--blue)}.primary,.primary:hover{color:white;background:#295ee1;border-color:#295ee1}
@@ -39,10 +39,11 @@ form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1f
 dialog{width:min(710px,95vw);background:var(--card);color:inherit;border:1px solid var(--line);border-radius:16px;padding:19px}dialog::backdrop{background:#06132988}
 dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;background:#eee}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;font-size:12px}
 #toast{position:fixed;bottom:85px;left:50%;transform:translateX(-50%);background:#172944;color:white;border-radius:10px;padding:12px 16px;z-index:5;min-width:230px;text-align:center}
-@media(max-width:760px){aside{inset:auto 0 0;width:100%;padding:5px 2px calc(5px + env(safe-area-inset-bottom));flex-direction:row;gap:0;z-index:2}aside button{flex:1;min-width:0;flex-direction:column;font-size:10px;gap:4px;padding:7px 0}.logo{display:none}main{margin:0;padding:18px 12px 105px}.metrics{grid-template-columns:1fr 1fr}.metrics div{padding:9px 14px}.hero{padding:15px;gap:12px}.hero svg{width:75px;height:68px}.hero h2{font-size:18px}.row,.bar,.pad{padding:12px}.tools{width:100%}h1{font-size:22px}.row .grow{min-width:110px}header{margin-bottom:15px}.row small{font-size:12px}}
+@media(max-width:760px){aside{inset:auto 0 0;width:100%;padding:5px 2px calc(5px + env(safe-area-inset-bottom));flex-direction:row;gap:0;z-index:2}aside button{flex:1;min-width:0;flex-direction:column;font-size:10px;gap:4px;padding:7px 0}.logo{display:none}.mlogo{display:block;width:28px;height:28px}main{margin:0;padding:18px 12px 105px}.metrics{grid-template-columns:1fr 1fr}.metrics div{padding:9px 14px}.hero{padding:15px;gap:12px}.hero svg{width:75px;height:68px}.hero h2{font-size:18px}.row,.bar,.pad{padding:12px}.tools{width:100%}h1{font-size:22px}.row .grow{min-width:110px}header{margin-bottom:15px}.row small{font-size:12px}}
 </style>
 <aside id="nav"></aside><main id="main"></main><dialog id="modal"></dialog><div hidden id="toast"></div>
 <script>
+const mark=(c='mark')=>'<img class="'+c+'" alt="" src="'+(document.querySelector?.('link[rel=icon]')||{}).href+'">'
 const $=id=>document.getElementById(id), main=$('main'),modal=$('modal')
 const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6z M17 11.5h1','M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3','M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2','M2 12h5l3-9 4 18 3-9h5','M3 7h3m4 0h11M3 17h11m4 0h3M6 5h4v4H6zM14 15h4v4h-4z','M12 3v18M3 12h18','M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11','M12 16V3m-5 5 5-5 5 5M3 16v5h18v-5']
 const icon=i=>'<svg viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
@@ -69,7 +70,7 @@ async function api(url,data,name){
  return r.json()
 }
 function login(){
- modal.close();$('nav').innerHTML='';main.innerHTML='<section class="card pad" style="max-width:390px;margin:12vh auto"><h1>CUPSLink</h1><p class="sub">Aanmelden als beheerder</p><form style="display:block" onsubmit="sign(event)"><p><input style="margin:18px 0;width:100%" required autocomplete="current-password" id="pw" type="password" placeholder="CUPSLink-wachtwoord"></p><button class="primary">Inloggen</button></form></section>'
+ modal.close();$('nav').innerHTML='';main.innerHTML='<section class="card pad" style="max-width:390px;margin:12vh auto"><h1 class="row" style="padding:0">'+mark()+'CUPSLink</h1><p class="sub">Aanmelden als beheerder</p><form style="display:block" onsubmit="sign(event)"><p><input style="margin:18px 0;width:100%" required autocomplete="current-password" id="pw" type="password" placeholder="CUPSLink-wachtwoord"></p><button class="primary">Inloggen</button></form></section>'
 }
 async function sign(e){e.preventDefault();try{await api('login',{password:$('pw').value});refresh()}catch(e){toast(e.message)}}
 async function refresh(){let n=++seq;try{let fresh=await api('state');if(n!==seq)return;S=fresh;render()}catch(e){if(S)toast('Server niet bereikbaar · gegevens mogelijk verouderd')}}
@@ -101,8 +102,8 @@ function job(j){
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 function render(){
  let p=S.status,active=S.jobs.filter(j=>![...finished,'Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>finished.includes(j.state)).reverse()
- $('nav').innerHTML='<div class="logo">'+icon(1)+'<span>CUPS<i>Link</i></span></div>'+pages.map((t,i)=>btn(icon(i)+(i===5?'Beheer':t),'go('+i+')',page===i?'active':'')).join('')
- let h='<header><h1 class="grow">'+pages[page]+'</h1>'+btn(icon(7),"document.body.classList.toggle('dark');localStorage.dark=document.body.classList.contains('dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'
+ $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+pages.map((t,i)=>btn(icon(i)+(i===5?'Beheer':t),'go('+i+')',page===i?'active':'')).join('')
+ let h='<header>'+mark('mlogo')+'<h1 class="grow">'+pages[page]+'</h1>'+btn(icon(7),"document.body.classList.toggle('dark');localStorage.dark=document.body.classList.contains('dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'
  if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Printen werkt. Beheerknoppen zie je pas na het inloggen.',btn('Inloggen','login()','primary')))
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
