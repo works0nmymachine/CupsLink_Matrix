@@ -35,6 +35,10 @@ with db() as d:
     CREATE TABLE IF NOT EXISTS ipp_titles(
         queue TEXT,cid INTEGER,created INTEGER,title TEXT,priority INTEGER,
         PRIMARY KEY(queue,cid,created));
+    CREATE TABLE IF NOT EXISTS ipp_sources(
+        queue TEXT,cid INTEGER,created INTEGER,ip TEXT DEFAULT '',hostname TEXT DEFAULT '',
+        custom_title TEXT DEFAULT '',custom_device TEXT DEFAULT '',
+        PRIMARY KEY(queue,cid,created));
     CREATE TABLE IF NOT EXISTS events(ts INTEGER,msg TEXT);
     CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
     """)
@@ -227,23 +231,58 @@ def safe_title(value):
     if name.casefold() in ('','unknown','untitled','privé','private','(null)','.','..'): return ''
     return '' if re.fullmatch('CL-[0-9a-f]{32}',name) else name
 
-def record_title(queue,cid,created,document,job):
+# Resolve the socket peer off the print path. Never trust a forwarded header.
+lookups=threading.BoundedSemaphore(4)
+
+def resolve_peer(key,ip):
+    try:
+        result=subprocess.run(['getent','hosts',ip],capture_output=True,timeout=3,check=True)
+        host=result.stdout.decode('utf-8','replace').split()[1].rstrip('.')
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,252}',host): return
+        with db() as d:
+            d.execute('UPDATE ipp_sources SET hostname=? WHERE queue=? AND cid=? AND created=? AND ip=?',
+                      (host,*key,ip))
+    except (OSError,IndexError,subprocess.SubprocessError,sqlite3.Error):
+        pass
+    finally:
+        lookups.release()
+
+def record_title(queue,cid,created,document,job,ip=''):
     doc=safe_title(document)
     title=doc or safe_title(job)
-    if not title: return
+    key=(queue,cid,created)
     with db() as d:
-        d.execute("""INSERT INTO ipp_titles VALUES(?,?,?,?,?)
+        if ip:
+            added=d.execute("""INSERT OR IGNORE INTO ipp_sources(queue,cid,created,ip)
+                               VALUES(?,?,?,?)""",(*key,ip)).rowcount
+        if title:
+            d.execute("""INSERT INTO ipp_titles VALUES(?,?,?,?,?)
             ON CONFLICT(queue,cid,created) DO UPDATE SET title=excluded.title,priority=excluded.priority
             WHERE excluded.priority>ipp_titles.priority""",(queue,cid,created,title,2 if doc else 1))
+
+    if ip and added and lookups.acquire(blocking=False):
+        try: threading.Thread(target=resolve_peer,args=(key,ip),daemon=True).start()
+        except RuntimeError: lookups.release()
 
 def admin_network_log(d,history,live,events):
     # The local scheduler assigns IDs and creation times during submission.
     # Do not attach stale names after a spool reset or to another queue.
     names={}
+    sources={}
+    logged={}
+    for r in d.execute('SELECT * FROM ipp_sources'):
+        sources.setdefault((r['queue'],r['cid']),[]).append(r)
     for r in d.execute('SELECT * FROM ipp_titles ORDER BY created DESC'):
         names.setdefault((r['queue'],r['cid']),[]).append(r)
-        if r['created']>=now()-2592000:
-            events.append(dict(ts=r['created'],msg=f"IPP · CUPS #{r['cid']} · {r['title']}"))
+        logged[r['queue'],r['cid'],r['created']]=[r['title']]
+    for entries in sources.values():
+        for r in entries:
+            if r['ip']:
+                logged.setdefault((r['queue'],r['cid'],r['created']),['Documentnaam onbekend']).extend(
+                    [r['hostname'],r['ip']])
+    for (_,cid,ts),parts in logged.items():
+        if ts>=now()-2592000:
+            events.append(dict(ts=ts,msg=f"IPP · CUPS #{cid} · "+' · '.join(filter(None,parts))))
     events.sort(key=lambda e:e['ts'],reverse=True)
     del events[300:]
     for item in history+live:
@@ -251,6 +290,16 @@ def admin_network_log(d,history,live,events):
         hits=names.get((item['queue'],item['id']),[])
         match=next((x for x in hits if abs(x['created']-item['created'])<=30),None)
         item['name']=match['title'] if match else safe_title(item['name']) or 'Privé'
+        entries=sources.get((item['queue'],item['id']),[])
+        source=next((x for x in entries if x['ip'] and abs(x['created']-item['created'])<=30),None)
+        custom=next((x for x in entries if x['created']==item['created']),None)
+        if source:
+            item.update(ip=source['ip'],device=source['hostname'])
+        if custom:
+            item.update(customTitle=custom['custom_title'],customDevice=custom['custom_device'])
+            if custom['custom_title']: item['name']=custom['custom_title']
+            if custom['custom_device']: item['device']=custom['custom_device']
+        item['missingTitle']=item['name']=='Privé'
 
 def job_queue(j):
     from urllib.parse import urlsplit, unquote
@@ -380,6 +429,7 @@ def clean():
             if age>={'Concept':86400,'Geannuleerd':0,'Voltooid':86400*int(get(d,'days','7')),'Verstuurd':2592000,'Niet geprint':2592000,'Mislukt':2592000}[r['state']]:
                 file(r).unlink(missing_ok=True)
                 if r['state']=='Concept' or age>31536000: d.execute("DELETE FROM jobs WHERE id=?",(r['id'],))
+        d.execute("DELETE FROM ipp_sources WHERE created<?",(now()-31536000,))
         d.execute("DELETE FROM ipp_titles WHERE created<?",(now()-31536000,))
         d.execute("DELETE FROM events WHERE ts<?",(now()-2592000,))
         tokens={r[0] for r in d.execute('SELECT token FROM jobs')}
@@ -787,6 +837,23 @@ def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('queue-refresh','batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
     if a=='queue-refresh' or a=='cancel-network': return queue_action(data)
+    if a=='network-label':
+        cid,created,q=data.get('id'),data.get('created'),data.get('queue')
+        if type(cid)!=int or type(created)!=int or not isinstance(q,str) or created<=0:
+            raise HTTPException(400,'Ongeldige opdracht')
+        title=safe_title(data.get('title'))
+        device=safe_title(data.get('device'))[:100]
+        with db() as d:
+            row=d.execute("""SELECT payload FROM cups_archive WHERE queue=? AND cid=? AND created=?
+                             AND local_id IS NULL""",(q,cid,created)).fetchone()
+            if not ((row and json.loads(row['payload']).get('source')=='CUPS') or
+                    any(j['id']==cid and j['queue']==q and j['created']==created for j in remote)):
+                raise HTTPException(409,'Ververs de wachtrij en probeer opnieuw.')
+            d.execute("""INSERT INTO ipp_sources(queue,cid,created,custom_title,custom_device)
+                         VALUES(?,?,?,?,?) ON CONFLICT(queue,cid,created) DO UPDATE SET
+                         custom_title=excluded.custom_title,custom_device=excluded.custom_device""",
+                      (q,cid,created,title,device))
+        return True
     if a=='ink-refresh':
         with lock:
             if not status.get('usb'): raise HTTPException(409,'Epson niet via USB verbonden')

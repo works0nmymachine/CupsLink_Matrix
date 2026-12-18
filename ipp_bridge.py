@@ -85,13 +85,13 @@ def packet(data,authority=None,tls=False,standard_queue=None):
         if tag==3:
             out.append(tag)
             return bytes(out),end,attrs
-        if not authority and group==1 and key in (b'job-name',b'document-name'):
+        if not authority and group in (1,2,9) and key in (b'job-name',b'document-name',b'document-name-supplied'):
             # IPP nameWithoutLanguage / nameWithLanguage, never document bytes.
             text=val
-            if tag==0x36:
+            if tag in (0x35,0x36):
                 i=2+int.from_bytes(val[:2],'big')
                 text=val[i+2:] if i+2<=len(val) and int.from_bytes(val[i:i+2],'big')==len(val)-i-2 else b''
-            if tag in (0x42,0x36) and text:
+            if tag in (0x41,0x42,0x35,0x36) and text:
                 attrs.setdefault(key,text[:1024].decode('utf-8','replace'))
         if key in (b'printer-uri',b'job-uri',b'job-id'):
             if not authority and group!=1: raise Denied('invalid target group')
@@ -227,7 +227,8 @@ class Bridge:
         if self.record:
             try:
                 self.record(queue.rsplit('/',1)[1],number,submitted,
-                            attrs.get(b'document-name',''),attrs.get(b'job-name',''))
+                            attrs.get(b'document-name') or attrs.get(b'document-name-supplied',''),
+                            attrs.get(b'job-name',''),ip=ip)
             except Exception:
                 # A logging problem must never trigger resubmission of an accepted job.
                 import logging

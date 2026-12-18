@@ -128,11 +128,12 @@ if [[ $portal_only == no ]]; then /usr/bin/python3 retire_alias.py retire "$back
 import sqlite3,sys
 with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
     db.execute('SELECT queue,cid,created,title,priority FROM ipp_titles LIMIT 0')
-print('Registratie van IPP-documentnamen beschikbaar voor nieuwe opdrachten.')
+    db.execute('SELECT queue,cid,created,ip,hostname,custom_title,custom_device FROM ipp_sources LIMIT 0')
+print('Registratie van documentnamen en apparaten beschikbaar voor nieuwe IPP-opdrachten.')
 PY
 if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/backups/cupslink-before-8631 ]]; then
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.9 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.10 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

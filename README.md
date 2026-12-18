@@ -1,4 +1,4 @@
-# CUPSLink 0.2.9
+# CUPSLink 0.2.10
 
 ## Eén netwerkpoort voor Matrix
 
@@ -71,7 +71,9 @@ Gebruik **Verversen** bij Netwerkopdrachten, Actief of Historie om de actuele CU
 
 ## Documentnamen bij netwerkopdrachten
 
-CUPSLink leest bij nieuwe opdrachten via poort 8631 de meegestuurde IPP-documentnaam of anders de opdrachttitel. Een app kan bijvoorbeeld Test Page of een venstertitel sturen. Zonder bruikbare titel kan Privé blijven staan. Oude verborgen titels worden niet achteraf opgevraagd. De beheerder ziet de naam in Actief, Historie en Gebeurtenissen, ook bij het kopiëren van dat log. Deel logs daarom zorgvuldig. CUPSLink bewaart de nieuwe naamgegevens een jaar, toont ze 30 dagen in Gebeurtenissen en slaat hiervoor geen tweede exemplaar van het document op. De gastmodus voor rechtstreekse webuploads blijft ongewijzigd.
+CUPSLink leest bij nieuwe netwerkopdrachten op 8631 de meegestuurde documentnaam of opdrachttitel. Zonder bruikbare titel ziet de beheerder **Documentnaam onbekend**. CUPSLink slaat het bron-IP op en vraagt op de achtergrond de hostnaam op. Die kan afwijken van de naam op de telefoon. Bij een printserver als tussenstation zie je dat tussenstation. De naam is geen identiteitsbewijs.
+
+In **Wachtrij → Actief** en **Historie** kan de beheerder via **Namen** een documentnaam en apparaat voor één netwerkopdracht invullen, ook voor een oudere opdracht. Wis het veld om de automatische waarde te herstellen. Je kunt op naam of IP-adres zoeken. De oorspronkelijke gegevens blijven in **Gebeurtenissen** staan. Het log kan documentnamen, apparaatnamen en IP-adressen bevatten. Controleer het voordat je het deelt. Deze aanvullende gegevens zijn alleen voor beheerders zichtbaar en worden een jaar bewaard, waarvan 30 dagen in Gebeurtenissen. CUPSLink bewaart hiervoor geen tweede exemplaar van het document.
 
 ## Afdrukstatus
 
@@ -115,7 +117,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.9 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.10 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

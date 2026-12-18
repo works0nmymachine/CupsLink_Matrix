@@ -167,9 +167,13 @@ class Unified(unittest.IsolatedAsyncioTestCase):
         extra=jobid(140)+field(54,b'document-name',b'\0\2nl'+struct.pack('!H',len(doc))+doc)
         self.assertEqual((await asyncio.to_thread(self.request,message(6,extra=extra,payload=b'data')))[0],200)
         self.assertEqual(save.call_args.args,('Epson',140,created,doc.decode(),''))
+        self.assertEqual(save.call_args.kwargs,dict(ip='127.0.0.1'))
+        more=bytes([2])+field(66,b'job-name',b'Android')+field(65,b'document-name-supplied',b'Notes.pdf')
+        self.assertEqual((await asyncio.to_thread(self.request,message(2,extra=more,payload=b'original')))[0],200)
+        self.assertEqual(save.call_args.args[3:],('Notes.pdf','Android'))
         save.side_effect=OSError('DB')
         self.assertEqual((await asyncio.to_thread(self.request,message(2,extra=title,payload=b'original')))[0],200)
-        self.assertEqual(len(self.server.calls),3)
+        self.assertEqual(len(self.server.calls),4)
         self.assertTrue(self.server.calls[-1][2].endswith(b'original'))
 
     async def test_boundaries(self):

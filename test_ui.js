@@ -152,6 +152,8 @@ async function testNetworkControls(){
   assert(main.innerHTML.includes('syncQueue(143,10)'))
   assert(main.innerHTML.includes('syncQueue(144,11)'))
  }
+ const example=remoteRow({...S.remote[0],device:'OPPO <test>',ip:'192.168.2.9',missingTitle:true})
+ assert(example.includes('Documentnaam onbekend')&&example.includes('192.168.2.9')&&!example.includes('<test>')&&example.includes('editLabels(143,10)'))
  assert(!remoteRow({...S.remote[0],source:'CUPS',state:'Geannuleerd'}).includes('Annuleren'))
  ;(async()=>{await syncQueue(143,10);await syncQueue();S.admin=false;go(2);assert(!main.innerHTML.includes('cancelNetwork'))})()`
  await vm.runInNewContext(code,{...sandbox,assert,confirm:s=>{questions.push(s);return true},submit:async(path,d)=>{requests.push(d);return {refreshed:true}}})
