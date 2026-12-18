@@ -36,15 +36,24 @@ fi
 for f in /opt/cupslink/{app.py,admin.py,index.html,unified.py,ipp_bridge.py} /etc/systemd/system/cupslink.service /etc/cupslink/lan; do
     if [[ -f "$f" ]]; then cp -a "$f" "$backup/"; fi
 done
+portal_only=no
+if [[ -f "$backup/unified.py" && -f "$backup/lan" ]] &&
+   grep -q unified.py "$backup/cupslink.service" &&
+   cmp -s "$backup/cupsd.conf" "$backup/candidate" &&
+   cmp -s "$backup/lan" "$backup/new-lan" &&
+   /usr/bin/python3 -c 'from admin import aliases; from retire_alias import QUEUE,ALIAS; import sys; sys.exit(int(aliases().get(QUEUE)==ALIAS))'; then
+    portal_only=yes
+    echo "Alleen CUPSLink bijwerken. CUPS blijft actief."
+fi
 check_queue(){
-/usr/bin/python3 - "$state/jobs.db" "$queue" "$backup/waiting.json" <<'PY'
+/usr/bin/python3 - "$state/jobs.db" "$queue" "$backup/waiting.json" "$portal_only" <<'PY'
 import sqlite3,sys,cups,json
 from pathlib import Path
 d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
 if d.execute("PRAGMA quick_check").fetchone()[0]!='ok': sys.exit('Databasecontrole mislukt.')
 c=cups.Connection(host='/run/cups/cups.sock')
 from switch_port import check_jobs
-waiting=check_jobs(c,sys.argv[2])
+waiting=check_jobs(c,sys.argv[2],portal_only=sys.argv[4]=='yes')
 record=Path(sys.argv[3])
 previous=set(json.loads(record.read_text())) if record.exists() else set()
 record.write_text(json.dumps(sorted(waiting|previous)))
@@ -76,7 +85,9 @@ install -m 644 cupslink.service /etc/systemd/system/cupslink.service
 install -m 640 -g cupslink "$backup/new-lan" /etc/cupslink/lan
 (cd /opt/cupslink && runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 -c 'import unified,dbus; print(list(unified.app.connection().getPrinters()))')
 systemctl daemon-reload
-if ! cmp -s "$backup/candidate" /etc/cups/cupsd.conf; then
+if [[ $portal_only == yes ]]; then
+    cmp "$backup/candidate" /etc/cups/cupsd.conf
+elif ! cmp -s "$backup/candidate" /etc/cups/cupsd.conf; then
     cmp /etc/cups/cupsd.conf "$backup/cupsd.conf"
     check_queue
     cups_changed=yes
@@ -106,10 +117,16 @@ else
     [[ $? == 42 ]] || exit 1
     echo "Automatische detectie blijft uit."
 fi
-/usr/bin/python3 retire_alias.py retire "$backup"
+if [[ $portal_only == no ]]; then /usr/bin/python3 retire_alias.py retire "$backup"; fi
+/usr/bin/python3 - "$state/jobs.db" <<'PY'
+import sqlite3,sys
+with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
+    db.execute('SELECT queue,cid,created,title,priority FROM ipp_titles LIMIT 0')
+print('Registratie van IPP-documentnamen beschikbaar voor nieuwe opdrachten.')
+PY
 if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/backups/cupslink-before-8631 ]]; then
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.5 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.6 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

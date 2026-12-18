@@ -181,6 +181,21 @@ class Config(unittest.TestCase):
             c.getJobAttributes.return_value={**j,**change}
             with self.assertRaises(SystemExit): switch_port.verify_jobs(c,'Epson',[141])
 
+    def test_portal_upgrade_while_printing(self):
+        c=Mock()
+        job={'job-state':5,'job-state-reasons':'job-printing',
+             'job-printer-uri':'ipp://localhost/printers/Epson'}
+        c.getJobs.return_value={143:job}
+        with self.assertRaises(SystemExit): switch_port.check_jobs(c,'Epson')
+        self.assertEqual(switch_port.check_jobs(c,'Epson',portal_only=True),{143})
+        for change in [{'job-state-reasons':['job-incoming','job-printing']},
+                       {'job-printer-uri':'ipp://localhost/classes/Old'},
+                       {'job-state-reasons':[]},{'job-state':4}]:
+            c.getJobs.return_value={143:{**job,**change}}
+            with self.assertRaises(SystemExit): switch_port.check_jobs(c,'Epson',portal_only=True)
+        c.cancelJob.assert_not_called()
+        c.printFile.assert_not_called()
+
     def test_internal(self):
         raw='Port 631\nListen [::]:631\nListen /run/cups/cups.sock\nWebInterface Yes\n<Location />\n  Allow @LOCAL\n</Location>\n'
         after=switch_port.internal(raw)

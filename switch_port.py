@@ -23,14 +23,22 @@ def verify_jobs(c,queue,numbers):
             raise SystemExit(f'Controleer CUPS #{number}. De status na de overstap is onzeker.')
         print(f'CUPS #{number} teruggevonden op {queue}.')
 
-def check_jobs(c,queue='EPSON_XP-322_323_325_Series'):
+def check_jobs(c,queue='EPSON_XP-322_323_325_Series',*,portal_only=False):
     jobs=c.getJobs(which_jobs='not-completed',requested_attributes=[
         'job-id','job-printer-uri','job-state','job-state-reasons'])
     # No resubmission. Only the original USB queue survives unchanged.
-    waiting={n for n,j in jobs.items() if on_printer(j,queue) and j.get('job-state')==3
-             and not any(r in (j.get('job-state-reasons') or []) for r in
-                         ('job-incoming','job-data-insufficient','job-transforming','job-printing'))}
-    for n in sorted(waiting): print(f'CUPS #{n} wacht op de Epson en blijft in de wachtrij.')
+    waiting=set()
+    for n,job in jobs.items():
+        if not on_printer(job,queue): continue
+        reasons=job.get('job-state-reasons') or []
+        if isinstance(reasons,str): reasons=[reasons]
+        if {'job-incoming','job-data-insufficient','job-transforming'}.intersection(reasons): continue
+        if job.get('job-state')==3 and 'job-printing' not in reasons:
+            print(f'CUPS #{n} wacht op de Epson en blijft in de wachtrij.')
+        elif portal_only and job.get('job-state')==5 and 'job-printing' in reasons:
+            print(f'CUPS #{n} wordt verwerkt. De printengine blijft draaien.')
+        else: continue
+        waiting.add(n)
     jobs={n:j for n,j in jobs.items() if n not in waiting}
     if not jobs: return waiting
     from urllib.parse import urlsplit
