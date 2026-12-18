@@ -104,7 +104,7 @@ def leave_d4(device):
     finally: os.close(fd)
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
-    status['why']='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.'
+    status.update(why='Geen USB-printerapparaat gevonden. Zet de Epson uit en weer aan.',timeout=False)
     for node in Path('/sys/class/usbmisc').glob('lp*'):
         try:
             if ((node/'device').resolve().parent/'idVendor').read_text().strip()!='04b8': continue
@@ -112,7 +112,7 @@ def probe():
             if status.get('stale'): leave_d4(device)
             p=subprocess.run(['/usr/bin/escputil','-q','-s','-u','-r',device],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'LC_ALL':'C'},timeout=15)
         except (OSError,subprocess.TimeoutExpired) as e:
-            status['why']='Uitlezen mislukt: '+type(e).__name__
+            status.update(why='Uitlezen mislukt: '+type(e).__name__,timeout=isinstance(e,subprocess.TimeoutExpired))
             continue
         found=parse(p.stdout.decode(errors='replace'))
         status['stale']=not leave_d4(device)
@@ -120,22 +120,32 @@ def probe():
         lines=p.stderr.decode(errors='replace').strip().splitlines()
         status['why']='Printer gaf geen status: '+(lines[-1][:200] if lines else 'geen uitvoer')
     return None
+# The Epson stops answering after a few status reads, so read only when it matters.
+WAKE=40   # seconds after power-on before the first read; earlier reads get "Unknown printer"
+RETRY=60  # seconds between start-up attempts
+TRIES=3   # start-up attempts per power-on
+quiet='Printer reageert niet op de inktvraag. Zet hem uit en aan om opnieuw te lezen.'
 def inspect(p,jobs,connected):
-    """Return a fresh printer status when one is needed and CUPS is idle."""
+    """Read the printer once after it comes on and once after each CUPSLink job, never in a loop."""
     if not connected:
-        status['ink']=None
-        status['asked']=0
+        status.update(ink=None,on=0,tries=0,blocked=False)
         return None
-    if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
-    with db() as d: wanted=d.execute("SELECT 1 FROM jobs WHERE state='Wacht' OR (state='Bij CUPS' AND detail=?)",(checking,)).fetchone()
-    ink=status.get('ink')
-    pause=0 if wanted else 600 if ink and not ink['error'] else 60
-    if now()-status.get('asked',0)<pause: return None
+    if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None)
+    if status.get('blocked') or p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
+    with db() as d: r=d.execute("SELECT id FROM jobs WHERE state='Bij CUPS' AND detail=? AND updated<=?",(checking,now()-10)).fetchone()
+    job=r['id'] if r else None
+    startup=not status.get('ink') and status.get('tries',0)<TRIES and now()-status['on']>=WAKE and now()-status.get('asked',0)>=RETRY
+    if not (startup or job and status.get('read')!=job): return None
     status['asked']=now()
+    if job: status['read']=job
+    else: status['tries']=status.get('tries',0)+1
     look=probe()
+    if job: status['result']=(job,look)
     if look:
         status['ink']=status['last']=look
         with db() as d: put(d,'ink',json.dumps(look))
+    elif status.get('timeout') or not job and status['tries']>=TRIES:
+        status.update(blocked=True,why=quiet)
     return look
 def stuck(p,jobs):
     # A printer in error can keep the USB backend waiting after its job has ended.
@@ -151,6 +161,7 @@ checking='Verstuurd. Printer wordt gecontroleerd.'
 def confirm(d,r,cid,look):
     # CUPS reports completed once the data is sent, even if nothing was printed.
     if r['detail']!=checking: return change(d,r,'Bij CUPS',checking,cid)
+    if not look and status.get('result',(None,))[0]==r['id']: look=status['result'][1]
     age=now()-r['updated']
     if age<10: return
     if 'black-only' in json.loads(r['options']): change(d,r,'Verstuurd','In zwart-wit verstuurd met een lege kleur. Controleer de uitvoer.',cid)

@@ -205,16 +205,42 @@ class TestQueue(unittest.TestCase):
         old=app.probe
         app.probe=lambda: calls.append(1) or app.parse(epson)
         try:
+            app.inspect(self.p,{},False)
+            self.assertIsNone(app.inspect(self.p,{},True))
+            self.assertFalse(calls,'waits after power-on')
+            app.status['on']-=app.WAKE
             self.assertIsNone(app.inspect({'printer-state':4},{},True))
             self.assertIsNone(app.inspect(self.p,{9:{'job-state':5}},True))
-            self.assertFalse(calls)
             self.assertTrue(app.inspect(self.p,{},True)['error'])
+            app.status['asked']-=app.RETRY
             self.assertIsNone(app.inspect(self.p,{},True))
+            self.assertEqual(len(calls),1,'no polling once read')
             self.act('send',self.upload())
+            with app.db() as d: d.execute("UPDATE jobs SET state='Bij CUPS',detail=?,updated=updated-20",(app.checking,))
             app.inspect(self.p,{},True)
-            self.assertEqual(len(calls),2)
+            app.inspect(self.p,{},True)
+            self.assertEqual(len(calls),2,'one read per job')
             app.inspect(self.p,{},False)
             self.assertIsNone(app.status['ink'])
+        finally: app.probe=old
+    def test_inspect_timeout(self):
+        calls=[]
+        old=app.probe
+        app.probe=lambda: calls.append(1) or app.status.update(timeout=True)
+        try:
+            app.inspect(self.p,{},False)
+            app.inspect(self.p,{},True)
+            app.status['on']-=app.WAKE
+            app.inspect(self.p,{},True)
+            app.status['asked']-=app.RETRY
+            app.inspect(self.p,{},True)
+            self.assertEqual(len(calls),1,'left alone after a timeout')
+            self.assertEqual(app.status['why'],app.quiet)
+            app.inspect(self.p,{},False)
+            app.inspect(self.p,{},True)
+            app.status['on']-=app.WAKE
+            app.inspect(self.p,{},True)
+            self.assertEqual(len(calls),2,'reads again after power-cycle')
         finally: app.probe=old
     def test_uncertain(self):
         i=self.upload()

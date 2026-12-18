@@ -1,4 +1,4 @@
-# CUPSLink 0.1.9
+# CUPSLink 0.1.10
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
 
@@ -23,7 +23,7 @@ Standaard is aanmelden verplicht. Gastmodus geeft alle bereikbare gasten toegang
 3. Schakel de Epson in. CUPSLink controleert USB en CUPS elke vijf seconden en stuurt één taak tegelijk door zodra CUPS gereed is. Controleer op papier dat de pagina precies één keer verschijnt.
 4. Bij Controle blokkeert doorsturen. Kijk eerst in CUPS en bij de printer. Bij herkenning van het unieke ticket koppelt de app de opdracht automatisch. Sluit de controle alleen af als je weet wat er is gebeurd. Opnieuw maakt een nieuw concept.
 
-CUPSLink vraagt de printerstatus en inktniveaus op met escputil, alleen als CUPS niets verstuurt. De dienst zit daarvoor in de groep lp. Bij een melding zoals een lege cartridge of papier op verschijnt een waarschuwing en wachten nieuwe opdrachten. Voltooid betekent dat CUPS klaar is en de printer daarna geen fout meldt. Niet geprint betekent dat de printer na verzending een fout meldt. Zo'n opdracht kan na herstel alsnog uit de printer komen. Verstuurd betekent dat de printer geen eindstatus gaf. Met de knop Niet geprint corrigeer je een opdracht zelf. De uitvoer op papier wordt niet gemeten. CUPS kan zelf een fout opnieuw proberen. Rechtstreeks via IPP verzonden taken gebruiken de bestaande CUPS-wachtrij en vallen buiten de lokale uitstelregeling. De app toont tot 200 zichtbare externe opdrachten. Een taak die de server nooit bereikt is alleen op het verzendende apparaat te onderzoeken.
+CUPSLink vraagt de printerstatus en inktniveaus op met escputil, alleen als CUPS niets verstuurt. Dat gebeurt 40 seconden na het aanzetten (maximaal drie pogingen) en één keer na elke CUPSLink-opdracht, niet in een lus: de Epson stopt na een paar uitlezingen met antwoorden. Geeft hij geen antwoord, dan laat CUPSLink hem met rust tot hij uit en weer aan is gezet. De dienst zit daarvoor in de groep lp. Bij een melding zoals een lege cartridge of papier op verschijnt een waarschuwing en wachten nieuwe opdrachten. Voltooid betekent dat CUPS klaar is en de printer daarna geen fout meldt. Niet geprint betekent dat de printer na verzending een fout meldt. Zo'n opdracht kan na herstel alsnog uit de printer komen. Verstuurd betekent dat de printer geen eindstatus gaf. Met de knop Niet geprint corrigeer je een opdracht zelf. De uitvoer op papier wordt niet gemeten. CUPS kan zelf een fout opnieuw proberen. Rechtstreeks via IPP verzonden taken gebruiken de bestaande CUPS-wachtrij en vallen buiten de lokale uitstelregeling. De app toont tot 200 zichtbare externe opdrachten. Een taak die de server nooit bereikt is alleen op het verzendende apparaat te onderzoeken.
 
 ## Bestanden en beheer
 
