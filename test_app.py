@@ -110,6 +110,68 @@ class TestQueue(unittest.TestCase):
                 with self.assertRaises(app.HTTPException): app.verify_printer('192.168.10.2')
                 run.return_value.returncode=0
                 self.assertEqual(app.verify_printer('192.168.10.2'),'ipp://192.168.10.2/ipp/print')
+    def test_escputil_device_disappeared(self):
+        from unittest.mock import patch,Mock
+        node=Mock(name='usb')
+        node.name='lp0'
+        dev=Mock()
+        node.__truediv__=Mock(return_value=Mock())
+        node.__truediv__.return_value.resolve.return_value.parent=dev
+        dev.__truediv__=Mock(side_effect=lambda k:Mock(read_text=lambda:'04b8' if k=='idVendor' else '08bf'))
+        result=Mock(stdout=b'',stderr=b'Cannot write to /dev/usb/lp0: No such device')
+        with patch.object(app.Path,'glob',return_value=[node]),patch.object(app.Path,'exists',return_value=True),patch.object(app.subprocess,'run',return_value=result),patch.object(app,'leave_d4') as cleanup:
+            app.status['stale']=False
+            self.assertIsNone(app.probe())
+            self.assertTrue(app.status['usbLost'])
+            cleanup.assert_not_called()
+    def test_recover_usb(self):
+        from unittest.mock import patch
+        app.status.update(usb='on',printers=[{'name':app.epson}],blocked=True,on=app.now(),ink=None)
+        def lost():
+            app.status.update(usbLost=True,why='Geen USB-poort')
+        with patch.object(app,'probe',side_effect=lost) as probe:
+            self.act('ink-refresh')
+            app.inspect(self.p,{},True)
+            self.assertTrue(app.status['inkPending'])
+            self.assertEqual(app.status['usbRetry'],1)
+            app.status['retryAt']=0
+            app.inspect(self.p,{9:{'job-state':5}},True)
+            self.assertEqual(probe.call_count,1)
+            probe.side_effect=lambda: app.parse(epson)
+            app.inspect(self.p,{},True)
+            self.assertEqual(probe.call_count,2)
+            self.assertFalse(app.status['inkPending'])
+            self.assertEqual(app.status['ink']['ink']['Zwart'],52)
+        app.inspect(self.p,{},False)
+
+    def test_connection_name(self):
+        import admin
+        from unittest.mock import Mock,patch
+        c=Mock()
+        current={'Epson':{'printer-is-shared':True}}
+        classes={}
+        c.getClasses.side_effect=lambda:dict(classes)
+        c.addPrinterToClass.side_effect=lambda name,new:classes.update({new:[name]})
+        c.deleteClass.side_effect=lambda name:classes.pop(name)
+        c.getJobs.return_value={}
+        c.getPrinters.return_value=current
+        with tempfile.TemporaryDirectory() as t,patch.object(admin,'alias_file',Path(t)/'connections.json'):
+            for value in ('Epson','../bad','-option','a b'):
+                with self.assertRaises(ValueError): admin.change_alias(c,current,'Epson',{'alias':value})
+            admin.change_alias(c,current,'Epson',{'alias':'Home'})
+            self.assertEqual(classes,{'Home':['Epson']})
+            app.status['printers']=app.printers(c)
+            self.assertTrue(app.status['printers'][0]['aliasActive'])
+            self.assertEqual(app.job_queue({'job-printer-uri':'ipp://host/classes/Home'}),'Epson')
+            c.getJobs.return_value={5:{'job-printer-uri':'ipp://host/classes/Home'}}
+            with self.assertRaises(ValueError): admin.change_alias(c,current,'Epson',{'alias':'New','previous':'Home'})
+            c.getJobs.return_value={}
+            admin.change_alias(c,current,'Epson',{'alias':'New','previous':'Home'})
+            self.assertEqual(classes,{'New':['Epson']})
+            admin.change_alias(c,current,'Epson',{'alias':'','previous':'New'})
+            self.assertEqual(classes,{})
+            self.assertEqual(admin.aliases(),{})
+            c.deletePrinter.assert_not_called()
     def test_manual_ink_after_timeout(self):
         from unittest.mock import patch
         app.status.update(usb='on',printers=[{'name':app.epson}],blocked=True,on=app.now(),ink=None)

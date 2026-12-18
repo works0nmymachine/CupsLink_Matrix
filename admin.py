@@ -84,6 +84,66 @@ def clean_label(value):
         raise ValueError('Gebruik maximaal 100 tekens op één regel.')
     return value.strip()
 
+alias_file=Path('/etc/cupslink/connections.json')
+
+def aliases():
+    return json.loads(alias_file.read_text()) if alias_file.exists() else {}
+
+def change_alias(c,current,name,data):
+    if name not in current: raise ValueError('Printer ontbreekt. Vernieuw de pagina.')
+    mapping=aliases()
+    old=mapping.get(name,'')
+    new=data.get('alias','').strip()
+    if data.get('previous','')!=old:
+        raise ValueError('Verbindingsnaam gewijzigd. Vernieuw de pagina.')
+    if new and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,62}',new):
+        raise ValueError('Begin met een letter en gebruik alleen letters, cijfers, - of _.')
+    if new and not current[name].get('printer-is-shared'):
+        raise ValueError('Schakel eerst delen in via Configureren.')
+    classes=c.getClasses()
+    if old and old in classes:
+        if classes[old]!=[name] or c.getDefault()==old:
+            raise ValueError('De bestaande verbinding heeft andere leden of is systeemstandaard.')
+        if old==new: return True
+        jobs=c.getJobs(which_jobs='not-completed',requested_attributes=['job-id','job-printer-uri'])
+        if any(not j.get('job-printer-uri') or unquote(j['job-printer-uri']).rstrip('/').split('/')[-1].casefold()==old.casefold() for j in jobs.values()):
+            raise ValueError('Wacht tot de bestaande verbinding geen opdrachten meer heeft.')
+    if new and new.casefold() in {key.casefold() for key in [*classes,*current]}:
+        raise ValueError('Deze verbindingsnaam is al in gebruik.')
+    created=False
+    tmp=alias_file.with_suffix('.tmp')
+    try:
+        if new:
+            c.addPrinterToClass(name,new)
+            created=True
+            c.setPrinterShared(new,True)
+            c.enablePrinter(new)
+            c.acceptJobs(new)
+            if c.getClasses().get(new)!=[name]: raise ValueError('Koppeling kon niet worden gecontroleerd.')
+            mapping[name]=new
+        else: mapping.pop(name,None)
+        tmp.write_text(json.dumps(mapping))
+        tmp.chmod(0o644)
+        if old in classes:
+            c.rejectJobs(old)
+            try:
+                pending=c.getJobs(which_jobs='not-completed',requested_attributes=['job-id','job-printer-uri'])
+                if any(not j.get('job-printer-uri') or unquote(j['job-printer-uri']).rstrip('/').split('/')[-1].casefold()==old.casefold() for j in pending.values()):
+                    raise ValueError('Er zijn nieuwe opdrachten. Probeer later opnieuw.')
+                c.deleteClass(old)
+            except Exception:
+                c.acceptJobs(old)
+                raise
+        os.replace(tmp,alias_file)
+    except Exception:
+        if created and c.getClasses().get(new)==[name]:
+            c.rejectJobs(new)
+            if not c.getJobs(which_jobs='not-completed'): c.deleteClass(new)
+        raise
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
+
 def manage(data):
     import cups,fcntl
     op=data['op']
@@ -96,6 +156,9 @@ def manage(data):
         fcntl.flock(f,fcntl.LOCK_EX)
         c=cups.Connection(host='/run/cups/cups.sock')
         current=c.getPrinters()
+        if op=='alias': return change_alias(c,current,name,data)
+        if op in ('edit','remove') and name in aliases() and (op=='remove' or data.get('shared') is not True):
+            raise ValueError('Verwijder eerst de korte verbindingsnaam onder Laptop verbinden.')
         args=['/usr/sbin/lpadmin','-p',name]
         if op=='add':
             uri=data['uri']

@@ -1,4 +1,21 @@
-# CUPSLink 0.1.15
+# CUPSLink 0.1.16
+
+## Een laptop verbinden
+
+Open Overzicht → Laptop verbinden of Beheer → Printers → Laptop verbinden. Gebruik het IPP-adres van de server op poort 631. Op Fedora kun je de opdracht uit het venster kopiëren. Op de Mac kies je IP en IPP en neem je adres en wachtrij afzonderlijk over. Controleer eerst of de printer al bestaat. Rechtstreekse IPP-afdrukken gaan via CUPS en gebruiken de bestaande CUPS-regels voor herhalingen.
+
+Via Configureren wijzig je de weergavenaam. De naam van een eerder op de laptop geïnstalleerde printer kan lokaal afwijken. Een korte verbindingsnaam is optioneel. CUPSLink maakt hiervoor op de server een gedeelde CUPS-klasse met alleen die printer. Dit maakt mogelijk ook een extra naam zichtbaar via netwerkdetectie. Installeer op de laptop één adres per printer. Het oorspronkelijke adres blijft werken. Bij wijziging of verwijdering vervalt het oude korte adres. Controleer dat niemand via dat adres print. De instellingen staan in /etc/cupslink/connections.json. CUPSLink past geen systeembrede hostnaam aan.
+
+Bij een verdwenen USB-poort zoekt CUPSLink na minimaal acht seconden opnieuw naar de XP-322. Er volgt maximaal één extra poging per aanvraag, alleen bij een vrije wachtrij. De laatste meting is geen actuele controle van de cartridges. Als de fout blijft optreden, controleer op de server tijdens de fout:
+
+```bash
+lsusb -d 04b8:08bf
+ls -l /dev/usb/lp*
+lpstat -t
+sudo journalctl -k --since "10 minutes ago" --no-pager | grep -Ei 'usblp|usb disconnect|reset .*USB|epson'
+```
+
+Ontbreekt de Epson in lsusb, controleer dan voeding en kabel. Is de Epson zichtbaar maar ontbreekt de printerpoort, wacht tot de printopdracht is afgerond en controleer opnieuw. Herstart de printer alleen bij een vrije wachtrij.
 
 ## Printer toevoegen
 
@@ -29,7 +46,7 @@ sudo tail -30 /var/log/cups/error_log
 
 Als CUPSLink of de beheersocket gestopt is, start de ontbrekende dienst met `sudo systemctl start cupslink-admin.socket cupslink.service`. Bij een mislukte update staat het pad naar de back-up in de terminal. Controleer het versienummer en de logs. Deel geen wachtwoorden, certificaatsleutels of privé-documentnamen.
 
-## Bijwerken vanaf 0.1.12 t/m 0.1.14
+## Bijwerken vanaf 0.1.12 t/m 0.1.15
 
 Voer in de projectmap `git pull --ff-only && sudo bash update-portal.sh` uit wanneer er geen actieve afdruk is. Het script stopt alleen CUPSLink, maakt een afgeschermde back-up en voegt de printer aan de lokale opdrachten toe. Er is geen nieuwe historie-import nodig. Bestaande opdrachten krijgen de gekoppelde archiefprinter of, als die ontbreekt, de tot nu toe ingestelde printer.
 

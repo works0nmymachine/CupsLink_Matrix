@@ -47,4 +47,4 @@ if ! systemctl start cupslink.service || ! sleep 3 || ! systemctl is-active --qu
     systemctl start cupslink.service
     exit 1
 fi
-echo 'CUPSLink 0.1.15 actief. Vernieuw de pagina.'
+echo 'CUPSLink 0.1.16 actief. Vernieuw de pagina.'

@@ -114,12 +114,14 @@ def leave_d4(device):
     finally: os.close(fd)
 def probe():
     # Only call while CUPS is idle: its USB backend needs the same interface.
-    status.update(why='Geen Epson USB-printerpoort beschikbaar. Controleer de USB-verbinding.',timeout=False)
+    status.update(why='Geen Epson USB-printerpoort beschikbaar. Controleer de USB-verbinding.',timeout=False,usbLost=True)
     for node in Path('/sys/class/usbmisc').glob('lp*'):
         try:
             dev=(node/'device').resolve().parent
             if (dev/'idVendor').read_text().strip()!='04b8' or (dev/'idProduct').read_text().strip()!='08bf': continue
             device='/dev/usb/'+node.name
+            if not Path(device).exists(): continue
+            status['usbLost']=False
             if status.get('stale'):
                 leave_d4(device)
                 status['stale']=False
@@ -130,9 +132,14 @@ def probe():
                 try: status['stale']=not leave_d4(device)
                 except OSError: pass
             else:
-                status.update(why='USB uitlezen mislukt · '+str(e),timeout=False)
+                status.update(why='USB uitlezen mislukt · '+str(e),timeout=False,usbLost=e.errno in (2,6,19))
             continue
-        found=parse(p.stdout.decode(errors='replace'))
+        output=p.stdout.decode(errors='replace')
+        errors_out=p.stderr.decode(errors='replace')
+        if any(msg in errors_out+output for msg in ('No such device','No such file or directory','Device or resource busy')):
+            status.update(usbLost=True,stale=False,why='USB-poort tijdelijk niet beschikbaar. Controleer de kabel en wacht tot de Epson klaar is.')
+            continue
+        found=parse(output)
         try: status['stale']=not leave_d4(device)
         except OSError: status['stale']=True
         if found: return found
@@ -147,8 +154,9 @@ quiet='Geen antwoord binnen 15 seconden. Probeer opnieuw wanneer de Epson gereed
 def inspect(p,jobs,connected):
     """Read the printer once after it comes on and once after each CUPSLink job, never in a loop."""
     manual=bool(status.get('inkPending'))
+    if manual and now()<status.get('retryAt',0): return None
     if not connected:
-        status.update(ink=None,on=0,tries=0,blocked=False,stale=False,inkPending=False,why='Geen USB-verbinding met de Epson.')
+        status.update(ink=None,on=0,tries=0,blocked=False,stale=False,usbRetry=0,retryAt=0,inkPending=False,why='Geen USB-verbinding met de Epson.')
         return None
     if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None)
     if status.get('blocked') and not manual: return None
@@ -157,7 +165,7 @@ def inspect(p,jobs,connected):
     job=r['id'] if r else None
     startup=not status.get('ink') and status.get('tries',0)<TRIES and now()-status['on']>=WAKE and now()-status.get('asked',0)>=RETRY
     if not (manual or startup or job and status.get('read')!=job): return None
-    status.update(inkReading=True,inkPending=False,why='',timeout=False)
+    status.update(inkReading=True,inkPending=False,why='',timeout=False,usbLost=False,attempted=now())
     status['asked']=now()
     if job: status['read']=job
     else: status['tries']=status.get('tries',0)+1
@@ -168,6 +176,10 @@ def inspect(p,jobs,connected):
         look=None
     finally:
         status['inkReading']=False
+    if not look and status.get('usbLost') and not status.get('usbRetry'):
+        status.update(usbRetry=1,retryAt=now()+8,inkPending=now(),why='USB-poort verdwenen. Opnieuw zoeken…')
+        return None
+    status.update(usbRetry=0,retryAt=0)
     if manual:
         with db() as d: event(d,'Epson · '+('Opnieuw uitgelezen' if look else status.get('why') or quiet))
     if job: status['result']=(job,look)
@@ -207,7 +219,11 @@ history_fields=['job-id','job-name','job-state','job-state-message','job-printer
 def job_queue(j):
     from urllib.parse import urlsplit, unquote
     path=unquote(urlsplit(str(j.get('job-printer-uri') or '')).path)
-    return path.rstrip('/').rsplit('/',1)[-1]
+    name=path.rstrip('/').rsplit('/',1)[-1]
+    if '/classes/' in path:
+        for x in status.get('printers',[]):
+            if x.get('alias') and x['alias'].casefold()==name.casefold(): return x['name']
+    return name
 
 def queue_matches(j,target=None):
     return job_queue(j).casefold()==(target or printer).casefold()
@@ -381,7 +397,10 @@ def worker():
         time.sleep(5)
 
 def printers(c):
-    return [dict(name=k,location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
+    from admin import aliases
+    links=aliases()
+    classes=c.getClasses() if links else {}
+    return [dict(name=k,alias=links.get(k,''),aliasActive=bool(k in links and classes.get(links[k])==[k]),location=v.get('printer-location',''),info=v.get('printer-info',''),model=v.get('printer-make-and-model',''),uri=v.get('device-uri','').split('?')[0],state={3:'Gereed',4:'Bezig',5:'Gestopt'}.get(v.get('printer-state'),'Onbekend'),shared=bool(v.get('printer-is-shared'))) for k,v in sorted(c.getPrinters().items())]
 
 @app.on_event("startup")
 def start():
@@ -426,7 +445,7 @@ def logout(req:Request):
 def read(req:Request):
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        return dict(epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
+        return dict(address=os.getenv('ADDRESS',''),epson=epson,archive=archived(d) if req.state.admin else [],admin=req.state.admin,guest=get(d,'guest')=='1',days=get(d,'days','7'),defaults=json.loads(get(d,'defaults') or json.dumps(defaults)),pause=get(d,'pause')=='1',jobs=rows,events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')],status=status,remote=remote,printer=printer,demo=demo)
 
 @app.get('/pdf/{i}')
 def pdf(i:int):
@@ -551,7 +570,7 @@ def printer_admin(req:Request,data:dict):
     op=data.get('op')
     if op=='discover': return discover()
     if op=='drivers': return printer_command({'op':'drivers'})
-    if op not in ('verify','add','edit','remove'): raise HTTPException(400,'Onbekende actie')
+    if op not in ('verify','add','edit','remove','alias'): raise HTTPException(400,'Onbekende actie')
     if op in ('verify','add'):
         data['uri']=verify_printer(str(data.get('uri','')))
         if op=='verify': return {'uri':data['uri']}
@@ -568,10 +587,10 @@ def printer_admin(req:Request,data:dict):
         else:
             printer_command(data)
         with db() as d:
-            if op!='remove' and data.get('standard') is True:
+            if op in ('edit','add') and data.get('standard') is True:
                 printer=name
                 put(d,'queue',name)
-            event(d,{'add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
+            event(d,{'alias':'Verbindingsnaam gewijzigd','add':'Printer toegevoegd','edit':'Printer gewijzigd','remove':'Printer verwijderd'}[op]+' · '+name)
         try: status['printers']=printers(connection())
         except Exception: pass
     return True
@@ -596,7 +615,7 @@ def act(req:Request,data:dict):
             if not any(x['name']==epson for x in status.get('printers',[])):
                 raise HTTPException(409,'Epson-wachtrij ontbreekt in CUPS')
             if not status.get('inkReading') and not status.get('inkPending'):
-                status['inkPending']=now()
+                status.update(inkPending=now(),usbRetry=0,retryAt=0)
         return True
     if a in ('logs','check','fix','enable','avahi','cups','sleep-on','sleep-off'):
         result=helper(a)

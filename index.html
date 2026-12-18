@@ -55,14 +55,15 @@ const tag=(s,c='')=>'<span class="tag '+c+'">'+esc(s)+'</span>'
 const inkColors={'Zwart':'#3b4350','Blauw (cyaan)':'#00a5dc','Rood (magenta)':'#dc2a86','Geel':'#f3c800'}
 function inkControl(p){
  let pending=p.inkPending||p.inkReading, cached=p.ink||p.last
- let detail=p.inkReading?'Bezig met uitlezen…':p.inkPending?'Wacht op een vrije printer…':!p.usb?'Geen USB-verbinding':p.why||p.ink?.error||(!p.ink?'Nog geen uitlezing':'Geen melding')
- if(cached?.error&&cached.error!==detail)detail+=' · Laatste melding · '+cached.error
+ let detail=p.inkPending&&p.usbRetry?'USB-poort wordt opnieuw gezocht…':p.inkReading?'Bezig met uitlezen…':p.inkPending?'Wacht op een vrije printer…':!p.usb?'Geen USB-verbinding':p.why||p.ink?.error||(!p.ink?'Nog geen uitlezing':'Geen melding')
+ if(p.attempted&&p.why&&!pending)detail+=' · Poging '+date(p.attempted)
+ if(cached?.error&&cached.error!==detail)detail+=' · Eerdere melding (niet bevestigd) · '+cached.error
  if(cached?.checked)detail+=' · Laatste meting '+date(cached.checked)
  return row('Epson · Inkt en printermelding',esc(detail),S.admin?(pending?tag('Aangevraagd','blue'):jobBtn('Inkt opnieuw uitlezen','ink-refresh',0)):'')
 }
 const inkLevels=p=>{
  let order=Object.keys(inkColors),list=Object.entries(p.ink?.ink||p.last?.ink||{}).sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))
- return list.length?'<div class="inks">'+list.map(([k,v])=>'<div class="ink '+(v<=0?'empty':v<=10?'low':'')+'"><div class="tank" style="--c:'+(inkColors[k]||'var(--blue)')+'">'+(v<=0?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>':'<i style="height:'+Math.min(100,+v)+'%"></i>')+'</div><b>'+(v<=0?'Leeg':v+'%')+'</b>'+esc(k)+(v>0&&v<=10?' · bijna leeg':'')+'</div>').join('')+'</div>':''
+ return list.length?((!p.ink||p.why||p.inkPending||p.inkReading)?'<small style="padding:0 18px">Laatste bekende inktstanden · geen actuele meting</small>':'')+'<div class="inks">'+list.map(([k,v])=>'<div class="ink '+(v<=0?'empty':v<=10?'low':'')+'"><div class="tank" style="--c:'+(inkColors[k]||'var(--blue)')+'">'+(v<=0?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>':'<i style="height:'+Math.min(100,+v)+'%"></i>')+'</div><b>'+(v<=0?'Leeg':v+'%')+'</b>'+esc(k)+(v>0&&v<=10?' · bijna leeg':'')+'</div>').join('')+'</div>':''
 }
 const card=(title,body,extra='')=>'<section class="card"><div class="bar"><h2 class="grow">'+title+'</h2>'+extra+'</div>'+body+'</section>'
 const row=(a,b,c='')=>'<div class="row"><div class="grow"><b>'+a+'</b><small>'+b+'</small></div>'+c+'</div>'
@@ -145,6 +146,49 @@ function job(j){
 const art='<svg viewBox="0 0 125 100"><rect x="25" y="3" width="75" height="58" rx="4" fill="#bdd2ff"/><path fill="#fff" d="M29 6h67v47H29z"/><path fill="#9eb8ee" d="M38 14h35v4H38zM38 22h48v3H38z"/><rect x="5" y="31" width="115" height="52" rx="10" fill="#234586"/><rect x="5" y="31" width="115" height="32" rx="9" fill="#3869d9"/><circle cx="102" cy="45" r="4" fill="#8ef0cd"/><rect x="20" y="54" width="85" height="20" rx="4" fill="#132a55"/><path fill="#dbe8ff" d="M29 61h67l4 34H25z"/><path fill="#799deb" d="M38 70h48v4H38zM38 79h31v4H38z"/></svg>'
 const openPanels=new Set()
 function togglePanel(i,open){if(open)openPanels.add(i);else openPanels.delete(i)}
+function clientAddress(x,short=true){
+ const server=S.address||window.location.hostname
+ const path=short&&x.aliasActive?'/classes/'+encodeURIComponent(x.alias):'/printers/'+encodeURIComponent(x.name).replace(/'/g,'%27')
+ return {server,path,uri:'ipp://'+server+':631'+path}
+}
+function connectLaptop(x){
+ const {server,path,uri}=clientAddress(x)
+ const original=clientAddress(x,false).uri
+ const local=(x.aliasActive?x.alias:x.name).replace(/[^a-zA-Z0-9_-]/g,'_')
+ const command="sudo lpadmin -p "+local+" -E -v '"+uri+"' -m everywhere"
+ const copy=(title,value)=>'<div class="row"><div class="grow"><small>'+title+'</small><code>'+esc(value)+'</code></div>'+btn('Kopiëren','copyField(this)')+'</div>'
+ modal.innerHTML='<div class="bar"><h2 class="grow">Laptop verbinden</h2>'+btn('Sluiten','modal.close()')+'</div><div class="wizard">'+
+ '<b>'+esc(x.info||x.name)+'</b>'+
+ (!x.shared?'<p class="tag warn">Delen staat uit. Kies Configureren → Delen via CUPS.</p>':'')+
+ copy('IPP-adres voor je laptop',uri)+(x.aliasActive?copy('Oorspronkelijk adres',original):'')+
+ '<small>De laptop en server moeten elkaar via het lokale netwerk bereiken. Gebruik poort 631. De Epson mag tijdens het instellen uitstaan.</small>'+
+ '<details class="diagnose" open><summary>Fedora · KDE</summary><p>Ga naar Systeeminstellingen → Printers → Printer toevoegen. Kies de gedeelde printer of voer het IPP-adres in. Je kunt ook dit commando gebruiken als de printer nog niet is toegevoegd.</p>'+
+ copy('Terminal op je laptop',command)+'<small>Kies eventueel een andere lokale naam na -p. Controleer met lpstat -v of de verbinding al bestaat.</small></details>'+
+ '<details class="diagnose" open><summary>macOS</summary><p>Systeeminstellingen → Printers en scanners → Voeg printer toe → IP. Kies Internet Printing Protocol (IPP).</p>'+
+ copy('Adres',server)+copy('Wachtrij',path)+copy('Voorgestelde naam',x.info||x.name)+'</details>'+
+ '<details class="diagnose"><summary>Printer niet gevonden?</summary><p>Controleer Delen op de printerkaart. Controleer bij Diagnose of CUPS en Avahi draaien. Probeer het directe IPP-adres als automatische detectie niet werkt. Gebruik bij een korte naam zo nodig het oorspronkelijke adres. Controleer of je laptop geen gastnetwerk gebruikt.</p><p>De CUPS-webpagina kan uitstaan terwijl IPP werkt. Controleer op Fedora met dit commando of de server de printer aanbiedt.</p>'+copy('Fedora', 'lpstat -h '+server+':631 -p '+x.name.replace(/[^A-Za-z0-9_.-]/g,'_'))+'</details>'+
+ (S.admin?'<details class="diagnose" open><summary>Verbindingsnaam aanpassen</summary><label>Korte naam op de server<input id="aliasName" maxlength="63" value="'+esc(x.alias)+'" placeholder="Bijvoorbeeld EpsonThuis"></label><small>Voegt een gedeeld IPP-adres toe via een CUPS-klasse. De bestaande wachtrij blijft werken. Leeg opslaan verwijdert alleen de korte naam. Bij wijzigen moet je het oude korte adres op aangesloten laptops aanpassen.</small><p id="aliasNote" role="status"></p><button class="primary" id="aliasSave">Verbindingsnaam opslaan</button></details>':'')+'</div>'
+ if(!modal.open)modal.showModal()
+ if($('aliasSave'))$('aliasSave').onclick=async()=>{
+  const alias=$('aliasName').value.trim(),button=$('aliasSave'),note=$('aliasNote')
+  if(x.alias&&alias!==x.alias&&!confirm('Het oude korte adres vervalt. Doorgaan?'))return
+  button.disabled=true
+  try{
+   await api('printers',{op:'alias',name:x.name,previous:x.alias||'',alias})
+   await refresh()
+   if(button.isConnected){
+    connectLaptop(S.status.printers.find(y=>y.name===x.name)||x)
+    $('aliasNote').textContent='Opgeslagen. Controleer het IPP-adres bovenaan.'
+   }
+  }catch(e){note.textContent=e.message;button.disabled=false}
+ }
+}
+async function copyField(b){
+ const code=b.parentElement.querySelector('code')
+ try{await navigator.clipboard.writeText(code.textContent);b.textContent='Gekopieerd'}
+ catch{const s=window.getSelection();s.selectAllChildren(code);b.textContent='Kopieer selectie'}
+}
+
 function printerCards(p){
  const list=[...(p.printers||[])].sort((a,b)=>Number(b.name===S.printer)-Number(a.name===S.printer))
  let html='<div class="bar" style="padding:14px 0 0"><h2 class="grow">Printers · '+list.length+'</h2>'+(S.admin?btn(icon(6)+' Printer toevoegen','printerForm()','primary'):'')+'</div>'
@@ -156,12 +200,13 @@ function printerCards(p){
   const usb=eps?tag(p.usb?'USB verbonden':'USB afwezig',p.usb?'':'warn'):''
   const title=esc(x.info||x.name)
   const details='<details class="diagnose" '+(openPanels.has(x.name)?'open':'')+' ontoggle="togglePanel(this.dataset.q,this.open)" data-q="'+esc(x.name)+'"><summary>Diagnose en geavanceerde instellingen</summary>'+
-    row('Wachtrij',esc(x.name))+row('Driver',esc(x.model||'Onbekend'))+row('Verbinding',esc(x.uri||'Onbekend'))+
+    row('Wachtrij',esc(x.name))+row('Driver',esc(x.model||'Onbekend'))+row('Server → printer',esc(x.uri||'Onbekend'))+
     (eps?row('USB-slaap',!p.usb?'Controleer de kabel en zet de Epson aan.':p.usb==='on'?'Uitgeschakeld':'Toegestaan',S.admin&&p.usb?jobBtn(p.usb==='on'?'Slaap toestaan':'Slaap uitschakelen',p.usb==='on'?'sleep-on':'sleep-off',0):''):'')+
     row('Geen afdruk?','Controleer papier, inkt en het scherm van de printer. Kijk bij Wachtrij of de taak nog actief is voordat je opnieuw print.',btn('Wachtrij','printerAction('+id+',&quot;jobs&quot;)'))+
     (eps?row('Inkt uitlezen lukt niet?','Wacht tot de Epson klaar is en kies Inkt opnieuw uitlezen. Blijft de melding staan? Controleer of er geen taak loopt, zet de printer uit en aan en wacht 40 seconden. Bekijk daarna de USB-meldingen in Diagnose.'):'')+
     (S.admin?row('Wachtrij verwijderen','De opgeslagen historie blijft behouden.',cmd('Verwijderen','remove')):'')+'</details>'
   return card(title,'<div class="row">'+state+usb+tag(x.shared?'Gedeeld':'Lokaal','blue')+esc(x.location)+'</div>'+
+    row('Laptop → printserver',x.shared?esc(clientAddress(x).uri):'Delen staat uit',cmd('Laptop verbinden','connect'))+
     (eps?inkControl(p)+inkLevels(p):'')+
     row('Afdrukinstellingen',eps?summary():'Standaardwaarden van de CUPS-driver',S.admin&&base&&eps?btn('Wijzigen','setDefaults()'):'')+
     '<div class="row"><div class="tools">'+(S.admin?cmd('Testpagina','testpage')+cmd('Configureren','edit'):'')+cmd('Historie','history')+btn('Diagnose','go(4)')+'</div></div>'+details,star)
@@ -169,6 +214,7 @@ function printerCards(p){
 }
 function printerAction(i,a){
  const x=S.status.printers[i]
+ if(a==='connect'){connectLaptop(x);return}
  if(a==='history'||a==='jobs'){go(a==='jobs'?2:3);queueFilter=x.name;render();return}
  if(a==='edit'||a==='remove'){printerForm(x,a);return}
  action(a,0,{v:x.name})
@@ -194,7 +240,7 @@ function printerForm(x={},op='add'){
  field('queueName','Wachtrijnaam','','placeholder="Bijvoorbeeld Kantoor"')+
  '<label>Driver zoeken<input id="modelSearch" placeholder="Merk of model" oninput="filterModels()"></label><label>Driver<select id="model"></select></label><small id="driverNote"></small>':
  '<p>Wachtrij <b>'+esc(x.name)+'</b> · de technische naam blijft gelijk.</p>')+
- field('labelName','Weergavenaam',x.info)+field('location','Locatie',x.location)+
+ field('labelName','Printernaam (weergavenaam)',x.info)+field('location','Locatie',x.location)+
  check('shared','Delen via CUPS op het netwerk',x.shared)+check('standard','Standaard voor CUPSLink',x.name===S.printer))+
  '<div id="printerError" role="alert"></div>'+(remove?'':helpPrinter())+
  '<div class="tools"><button id="savePrinter" class="primary" onclick="savePrinter()">'+(add?'Toevoegen':remove?'Verwijderen':'Opslaan')+'</button>'+btn('Annuleren','modal.close()')+'</div></div>'
@@ -284,8 +330,8 @@ function render(){
  if(S.demo)h+=tag('Demomodus · geen echte afdrukken','warn')
  if(p.space<512)h+=tag('Weinig opslag · upload geblokkeerd','warn')
  if(p.stuck)h+=card('CUPS zit vast',row('De printer neemt geen gegevens meer aan','Meestal is de inkt of het papier op. Kijk op het schermpje van de Epson. Zet de printer daarna uit en weer aan, of herstart CUPS.',S.admin?jobBtn('Herstart CUPS','cups',0):''))
- if(page!==6&&p.ink?.error)h+=card('Epson XP-322 vraagt aandacht',row(esc(p.ink.error),(p.ink.black?'Bij een wachtende opdracht kun je kiezen voor Toch in zwart-wit. ':'')+'De printer print niets tot dit is opgelost, ook geen opdrachten via het netwerk. CUPSLink houdt nieuwe opdrachten vast. Kies na herstel Inkt opnieuw uitlezen. · gezien '+date(p.ink.checked),tag('Printen staat stil','warn')))
- else if(page!==6&&!p.ink&&p.last?.error)h+=card('Laatste printermelding',row(esc(p.last.error),'Gelezen '+date(p.last.checked)+'. De printer geeft nu geen status. Is dit nog niet opgelost, dan print hij niets.',tag('Mogelijk','warn')))
+ if(page!==6&&p.ink?.error&&!p.why)h+=card('Epson XP-322 vraagt aandacht',row(esc(p.ink.error),(p.ink.black?'Bij een wachtende opdracht kun je kiezen voor Toch in zwart-wit. ':'')+'De printer print niets tot dit is opgelost, ook geen opdrachten via het netwerk. CUPSLink houdt nieuwe opdrachten vast. Kies na herstel Inkt opnieuw uitlezen. · gezien '+date(p.ink.checked),tag('Printen staat stil','warn')))
+ else if(page!==6&&page!==0&&!p.ink&&p.last?.error)h+=card('Laatste printermelding',row(esc(p.last.error),'Gelezen '+date(p.last.checked)+'. De printer geeft nu geen status. Is dit nog niet opgelost, dan print hij niets.',tag('Mogelijk','warn')))
  if(S.pause)h+=tag('Doorsturen gepauzeerd','warn')
  if(active.some(j=>j.state==='Controle'))h+=tag('Controle nodig · wachtrij geblokkeerd','warn')
  if(page===2||page===3)h+=picker('queueFilter',queueFilter,true)
@@ -294,8 +340,10 @@ function render(){
  const events=n=>card('Gebeurtenissen',S.events.slice(0,n).map(x=>'<div class="event"><time>'+date(x.ts)+'</time><span>'+esc(x.msg)+'</span></div>').join('')||row('Nog geen gebeurtenissen',''),S.events.length?btn('Kopiëren','copyText(eventText())'):'')
  const combined=(page===0||page===3)?[...history,...(S.admin?S.archive||[]:[])].sort((a,b)=>b.created-a.created||(b.cid||b.id)-(a.cid||a.id)):[]
  if(page===0){
- h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+(S.printer===S.epson?tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn'):tag(p.device,'blue'))+'<h2>'+esc(S.printer===S.epson?'Epson XP-322':S.printer)+'</h2><p class="sub">'+(S.printer!==S.epson?esc(p.info||'CUPS-printer'):(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.')))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+(S.printer===S.epson?inkControl(p)+inkLevels(p):'')+'</section>'
+ h+='<section class="card"><div class="hero">'+art+'<div class="grow">'+(S.printer===S.epson?tag(p.usb?'USB verbonden':'USB niet gedetecteerd',p.usb?'':'warn'):tag(p.device,'blue'))+'<h2>'+esc(p.printers?.find(x=>x.name===S.printer)?.info||S.printer)+'</h2><p class="sub">'+(S.printer!==S.epson?esc(p.info||'CUPS-printer'):(!p.cups?'Controleer de verbinding met CUPS.':!p.usb?'Upload gerust. Je bestanden blijven bewaard tot de printer weer verbonden is.':esc(p.info||'Via USB verbonden met de printserver.')))+'</p></div></div><div class="metrics">'+[['CUPS',p.cups?'Online':'Onbekend'],['Wachtrij',p.device||'—'],['Accepteert taken',p.ready?'Ja':'Controleer'],['Vrije opslag',Math.round((p.space||0)/1024)+' GB']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+(S.printer===S.epson?inkControl(p)+inkLevels(p):'')+'</section>'
  if(p.config||p.error||!p.avahi)h+=card('Aandacht nodig',row(esc(p.error||p.config||'Avahi niet actief'),p.error||!p.config?'Bekijk de diagnose voor meer informatie':'Printen blijft werken. Bij Diagnose kun je dit herstellen.',btn('Diagnose','go(4)')))
+ const selected=p.printers?.findIndex(x=>x.name===S.printer)
+ if(selected>=0)h+=row('Laptop verbinden',p.printers[selected].shared?esc(clientAddress(p.printers[selected]).uri):'Delen staat uit',btn('Instructies','printerAction('+selected+',&quot;connect&quot;)'))
  const recent=combined.slice(0,5).map(j=>{
   const origin=j.source?'CUPS #'+j.id:'CUPSLink #'+j.id+(j.cid?' · CUPS #'+j.cid:'')
   return row(esc(j.name),esc(j.queue)+' · '+esc(origin)+(j.created?' · '+date(j.created):''),tag(j.state,j.state==='Voltooid'?'':j.state==='Verstuurd'?'blue':'warn'))
@@ -314,7 +362,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.15','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(S.printer)+' · '+summary(),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen','Elke vijf seconden bij een beschikbare USB-printer en vrije CUPS-wachtrij.')+row('CUPSLink 0.1.16','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
