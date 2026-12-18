@@ -1,4 +1,4 @@
-# CUPSLink 0.1.7
+# CUPSLink 0.1.8
 
 Lokaal Nederlandstalig printportaal voor Ubuntu Server 24.04 met een bestaande CUPS-wachtrij EPSON_XP-322_323_325_Series en USB-apparaat 04b8:08bf. De app gebruikt FastAPI, SQLite en pycups. CUPS blijft zelfstandig werken. De installatie verandert de printer en cupsd.conf niet.
 
