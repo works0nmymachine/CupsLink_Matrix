@@ -184,15 +184,15 @@ async function testTick(){
  api=async(url,d)=>{calls.push(d?.a||url);if(d&&fail)throw Error('CUPS');return S}
  let fail=false
  ;(async()=>{
-  go(0);assert(nav.innerHTML.includes('Wachtrij · 2<'))
+  go(0);assert(nav.innerHTML.includes('count on">2<'))
   await tick();assert.equal(calls.splice(0).join(),'state')
-  go(2);queueFilter='Laser';render();assert(nav.innerHTML.includes('Wachtrij · 2<'))
+  go(2);queueFilter='Laser';render();assert(nav.innerHTML.includes('count on">2<'))
   await Promise.all([tick(),tick()]);assert.equal(calls.splice(0).join(),'queue-refresh,state')
   fail=true;await tick();assert.equal(calls.splice(0).join(),'queue-refresh,state')
   document.hidden=true;await tick();document.hidden=false
   document.activeElement={tagName:'SELECT'};await tick()
   assert.equal(calls.length,0)
-  document.activeElement={};S.jobs=[];S.remote=[];render();assert(nav.innerHTML.includes('Wachtrij · 0<'))
+  document.activeElement={};S.jobs=[];S.remote=[];render();assert(nav.innerHTML.includes('count">0<'))
  })()`,{...sandbox,document:doc,assert,calls,nav:els.nav})
  console.log('Automatisch verversen OK')
 }
@@ -212,5 +212,24 @@ assert(!h.includes('<small>Voltooid</small>')&&!h.includes('Thuis</small>')&&!h.
 S.status.printers.push({name:'Laser'});render();assert(main.innerHTML.includes('CUPS #149 · Thuis'))
 go(1);assert(main.innerHTML.includes("printerAction(0,'testpage')"))
 S.admin=false;render();assert(!main.innerHTML.includes('testpage'))
-go(3);assert(!main.innerHTML.includes('192.168.2.10'))`,{...sandbox,assert})
+go(3);assert(!main.innerHTML.includes('192.168.2.10'))
+assert(remoteRow({id:1,state:'Verwerken',name:'Privé'}).includes('Log in om de naam te zien'))
+S.admin=true;assert(remoteRow({id:1,state:'Verwerken',name:'Privé',missingTitle:true}).includes('Documentnaam onbekend'))`,{...sandbox,assert})
 console.log('Historietabel OK')
+
+async function testLogin(){
+ const els2={main:{},nav:{},modal:{showModal(){},close(){}}},calls=[]
+ await vm.runInNewContext(script.split('refresh();setInterval')[0]+
+ `S={admin:false,printer:'Epson',epson:'Epson',jobs:[],archive:[],events:[],remote:[],status:{printers:[{name:'Epson'}],usb:'',usbSeen:1000000000,usbChecked:Math.floor(Date.now()/1000),ready:true,cups:true,space:8000}}
+ ;(async()=>{
+  let release;api=()=>{calls.push(1);return new Promise(r=>release=()=>r(S))}
+  const running=refresh();login();els2.pw={};release();await running
+  assert(main.innerHTML.includes('id="pw"'))
+  await tick();assert.equal(calls.length,1);assert(main.innerHTML.includes('id="pw"'))
+  delete els2.pw;go(0)
+  assert(main.innerHTML.includes('Laatst verbonden 9 sep 2001')&&main.innerHTML.includes('Laatst gecontroleerd vandaag '))
+  assert(alertBox('Epson').includes('Laatst verbonden 9 sep 2001'))
+ })()`,{...sandbox,assert,calls,els2,document:{...sandbox.document,hidden:false,getElementById:k=>els2[k]}})
+ console.log('Inloggen OK')
+}
+testLogin().catch(err=>{console.error(err);process.exitCode=1})

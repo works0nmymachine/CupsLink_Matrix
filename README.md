@@ -1,4 +1,4 @@
-# CUPSLink 0.2.13
+# CUPSLink 0.2.14
 
 ## Eén netwerkpoort voor Matrix
 
@@ -83,7 +83,7 @@ Je kunt in **Historie** zoeken op naam of IP-adres. Het log bij **Gebeurtenissen
 
 ## Afdrukstatus
 
-CUPSLink controleert de printer automatisch. Is alleen de USB-verbinding van de Epson weg, dan staat hij waarschijnlijk uit en verschijnt een rustige melding. Rood blijft voor fouten zoals vastgelopen papier, een lege cartridge of een gestopte wachtrij. Een mislukte inktmeting blokkeert het printen niet en geeft een neutrale melding. Tijdens het printen kan de Epson niet worden uitgelezen en blijft die melding weg.
+CUPSLink controleert de printer automatisch. Overzicht en Beheer tonen wanneer de Epson voor het laatst is gecontroleerd en voor het laatst via USB verbonden was. Is alleen de USB-verbinding van de Epson weg, dan staat hij waarschijnlijk uit en verschijnt een rustige melding. Rood blijft voor fouten zoals vastgelopen papier, een lege cartridge of een gestopte wachtrij. Een mislukte inktmeting blokkeert het printen niet en geeft een neutrale melding. Tijdens het printen kan de Epson niet worden uitgelezen en blijft die melding weg.
 
 Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij een mislukte meting blijft de laatste fout zichtbaar met de meettijd. Controleer de printer, verhelp de fout en kies **Inkt opnieuw uitlezen**. Controleer de wachtrij voordat je een bestand opnieuw verstuurt.
 
@@ -125,7 +125,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.13 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.14 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

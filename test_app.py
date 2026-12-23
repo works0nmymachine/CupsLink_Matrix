@@ -208,6 +208,17 @@ class TestQueue(unittest.TestCase):
             c.getClasses.return_value={'Home':['Laser','Epson']}
             self.assertEqual(len(app.printers(c)),3)
 
+    def test_usb_checked_at_request(self):
+        from unittest.mock import patch
+        with patch.object(app,'demo',False),patch.dict(app.status),patch.object(app,'now',side_effect=lambda:clock[0]):
+            read=lambda:self.client.get('/state').json()['status']
+            clock=[app.sessions[self.client.cookies['cl']]-100]
+            with patch.object(app,'usb',return_value='on'): v=read()
+            self.assertEqual((v['usb'],v['usbSeen'],v['usbChecked']),('on',clock[0],clock[0]))
+            seen=clock[0];clock[0]+=50
+            with patch.object(app,'usb',return_value=''): v=read()
+            self.assertEqual((v['usb'],v['usbSeen'],v['usbChecked']),('',seen,clock[0]))
+
     def test_testpage(self):
         from unittest.mock import Mock,patch
         c=Mock()

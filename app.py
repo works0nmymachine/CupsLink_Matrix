@@ -84,6 +84,11 @@ def usb():
                 return (path.parent/'power/control').read_text().strip()
         except OSError: continue
     return ''
+def check_usb():
+    status.update(usb=usb(),usbChecked=now())
+    if status['usb']: status['usbSeen']=now()
+    return status['usb']
+
 def connection():
     import cups
     return cups.Connection(host='/run/cups/cups.sock')
@@ -485,13 +490,16 @@ def worker():
     with db() as d:
         status['last']=json.loads(get(d,'ink') or 'null')
         printer=get(d,'queue') or printer
+        status['usbSeen']=int(get(d,'usb-seen','0'))
     n=0
     while True:
         try:
             if n%60==0: clean()
             n+=1
-            power=usb()
-            status.update(usb=power,space=shutil.disk_usage(root).free//1048576,checked=now())
+            power=check_usb()
+            if power and n%12==1:
+                with db() as d: put(d,'usb-seen',status['usbSeen'])
+            status.update(space=shutil.disk_usage(root).free//1048576,checked=now())
             if n%10==1:
                 status['avahi']=subprocess.run(['systemctl','is-active','--quiet','avahi-daemon'],timeout=3,stderr=subprocess.DEVNULL).returncode==0
                 try: status['config']='Ongeldige regel in de CUPS-configuratie' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
@@ -581,6 +589,8 @@ def logout(req:Request):
 
 @app.get('/state')
 def read(req:Request):
+    # The worker can wait up to 20 seconds for an ink reading. Check the cable at every request.
+    if not demo: check_usb()
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
         history=archived(d) if req.state.admin else []

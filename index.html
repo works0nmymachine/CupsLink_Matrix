@@ -45,6 +45,7 @@ dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;b
 .printAlert strong{display:block;font-size:16px;line-height:1.35}.printAlert p{margin:4px 0 0}.printAlert svg{flex:none;width:24px;height:24px;stroke-width:2}.printAlert button{margin-top:9px;color:inherit;border-color:currentColor;background:transparent}.card>.printAlert{margin:0;border-radius:0;border-width:1px 0 1px 5px}
 .dark .printAlert{background:#481e29;border-color:#ef6470;color:#ffced0}.dark .printAlert strong{color:#fff1f1}
 .printAlert.off,.dark .printAlert.off{background:var(--card);color:var(--sub);border-color:var(--line)}.printAlert.off strong,.dark .printAlert.off strong{color:var(--ink)}.printAlert.off svg{stroke:var(--amber)}
+.count{display:inline-block;min-width:20px;padding:0 6px;margin-left:3px;border-radius:10px;background:#40587c;color:#fff;font-size:12px;line-height:20px;font-weight:700;text-align:center}.count.on{background:#d42535}@media(max-width:760px){.count{min-width:16px;padding:0 4px;font-size:10px;line-height:15px}}
 .jobs{width:100%;border-collapse:collapse}.jobs th{text-align:left;color:var(--sub);font-size:12px;font-weight:600;padding:8px 10px}.jobs td{padding:11px 10px;border-top:1px solid var(--line);vertical-align:middle}.jobs th:first-child,.jobs td:first-child{padding-left:19px}.jobs th:last-child,.jobs td:last-child{padding-right:19px}
 .jobs .doc{overflow-wrap:anywhere}.jobs .from{overflow-wrap:break-word;max-width:190px}.jobs.days .tools{flex-wrap:nowrap}.jobs .when,.jobs .size,.jobs .state{white-space:nowrap}.jobs .tools{justify-content:flex-end}.jobs .day th{background:var(--bg);color:var(--ink);font-size:13px;padding:7px 19px;border-top:1px solid var(--line)}
 @media(max-width:1100px){.jobs,.jobs tbody{display:block}.jobs thead{display:none}.jobs tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:12px;border-top:1px solid var(--line)}.jobs tr.day{padding:0}.jobs .day th{flex:1;border:0;padding:7px 12px}.jobs tr td,.jobs tr td:first-child,.jobs tr td:last-child{padding:0;border:0;max-width:none}.jobs .doc{flex:1 1 60%}.jobs .state{order:1}.jobs .when,.jobs .size,.jobs .from{order:2;color:var(--sub);font-size:13px}.jobs td small{font-size:12px}.jobs .size small,.jobs .from small{display:inline;margin-left:6px;white-space:nowrap}.jobs .acts{order:3;flex:1 1 100%}.jobs .tools{justify-content:flex-start}.jobs td:empty{display:none}}
@@ -98,7 +99,7 @@ function printProblem(q){
  if(cause)reasons.push(cause[1]+'. Controleer het scherm van de printer.')
  // Without USB and without another problem the printer is most likely switched off: no alarm.
  const off=usbGone&&!reasons.length
- if(usbGone)reasons.push(off?'Printen is geblokkeerd tot de Epson weer via USB bereikbaar is. Zet hem aan of controleer de kabel.':'De Epson is niet via USB bereikbaar. Controleer de voeding en kabel.')
+ if(usbGone)reasons.push(off?'Printen is geblokkeerd tot de Epson weer via USB bereikbaar is. Zet hem aan of controleer de kabel. '+usbTimes(p):'De Epson is niet via USB bereikbaar. Controleer de voeding en kabel.')
  const blocked=reasons.length>0||fault&&!stale
  if(fault){
   reasons.push((stale?'Laatste fout'+(reading.checked?' op '+date(reading.checked):'')+' · ':'')+fault+'.')
@@ -128,13 +129,15 @@ function updateOptionAlert(){
  if($('optionAlert')&&$('destination'))$('optionAlert').innerHTML=alertBox($('destination').value,true)
 }
 
+const moment=t=>day(t)==='Vandaag'?'vandaag '+new Date(t*1000).toLocaleTimeString('nl-NL'):date(t)
+const usbTimes=p=>[p.usbSeen&&'Laatst verbonden '+moment(p.usbSeen),p.usbChecked&&'Laatst gecontroleerd '+moment(p.usbChecked)].filter(Boolean).join(' · ')
 function inkControl(p){
  let pending=p.inkPending||p.inkReading, cached=p.ink||p.last
  let detail=p.inkPending&&p.usbRetry?'USB-poort wordt opnieuw gezocht…':p.inkReading?'Bezig met uitlezen…':p.inkPending?'Wacht op een vrije printer…':!p.usb?'Geen USB-verbinding':p.why||p.ink?.error||(!p.ink?'Nog geen uitlezing':'Geen melding')
  if(p.attempted&&p.why&&!pending)detail+=' · Poging '+date(p.attempted)
  if(cached?.error&&cached.error!==detail)detail+=' · Eerdere melding (niet bevestigd) · '+cached.error
  if(cached?.checked)detail+=' · Laatste meting '+date(cached.checked)
- return row('Epson · Inkt en printermelding',esc(detail),S.admin?(pending?tag('Aangevraagd','blue'):jobBtn('Inkt opnieuw uitlezen','ink-refresh',0)):'')
+ return row('Epson · '+(p.usb?'Verbonden via USB':'Niet verbonden via USB'),usbTimes(p)||'Nog niet gecontroleerd')+row('Epson · Inkt en printermelding',esc(detail),S.admin?(pending?tag('Aangevraagd','blue'):jobBtn('Inkt opnieuw uitlezen','ink-refresh',0)):'')
 }
 const inkLevels=p=>{
  let order=Object.keys(inkColors),list=Object.entries(p.ink?.ink||p.last?.ink||{}).sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))
@@ -175,9 +178,10 @@ async function api(url,data,name){
  return r.json()
 }
 function login(){
- modal.close();$('nav').innerHTML='';main.innerHTML='<section class="card pad" style="max-width:390px;margin:12vh auto"><h1 class="row" style="padding:0">'+mark()+'CUPSLink</h1><p class="sub">Aanmelden als beheerder</p><form style="display:block" onsubmit="sign(event)"><p><input style="margin:18px 0;width:100%" required autocomplete="current-password" id="pw" type="password" placeholder="CUPSLink-wachtwoord"></p><button class="primary">Inloggen</button></form></section>'
+ // A refresh that is still running must not replace the form.
+ ++seq;modal.close();$('nav').innerHTML='';main.innerHTML='<section class="card pad" style="max-width:390px;margin:12vh auto"><h1 class="row" style="padding:0">'+mark()+'CUPSLink</h1><p class="sub">Aanmelden als beheerder</p><form style="display:block" onsubmit="sign(event)"><p><input style="margin:18px 0;width:100%" required autocomplete="current-password" id="pw" type="password" placeholder="CUPSLink-wachtwoord"></p><p id="loginError" role="alert" style="color:var(--red);margin-bottom:12px"></p><button class="primary">Inloggen</button></form></section>'
 }
-async function sign(e){e.preventDefault();try{await api('login',{password:$('pw').value});refresh()}catch(e){toast(e.message)}}
+async function sign(e){e.preventDefault();try{await api('login',{password:$('pw').value});refresh()}catch(e){$('loginError').textContent=e.message}}
 async function refresh(){
  const n=++seq
  let fresh
@@ -552,7 +556,8 @@ async function savePrinter(){
 function render(){
  let p=S.status,active=S.jobs.filter(j=>![...finished,'Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>finished.includes(j.state)).reverse()
  const incoming=S.remote.filter(j=>!finished.includes(j.state)&&!active.some(local=>local.cid===j.id))
- $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':g===2?'Wachtrij · '+(active.length+incoming.length):pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
+ const total=active.length+incoming.length
+ $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':g===2?'<span>Wachtrij <span class="count'+(total?' on':'')+'">'+total+'</span></span>':pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
  let tabs={2:[[2,'Actief'],[3,'Historie']],5:[[6,'Printers'],[4,'Diagnose'],[5,'Instellingen']]}[group(page)]
  let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+(group(page)===2?refreshButton():'')+'</div>':'')
  if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Log in voor de geïmporteerde CUPS-historie en beheerfuncties.',btn('Inloggen','login()','primary')))
@@ -604,7 +609,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.13','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.14','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
@@ -635,7 +640,8 @@ async function syncQueue(id,created){
  }catch(e){toast(e.message)}
  finally{queueBusy=false;if(S)render()}
 }
-function networkTitle(j){return S.admin&&j.missingTitle?'Documentnaam onbekend':j.name}
+// The server sends guests Privé instead of the real name.
+function networkTitle(j){return !S.admin&&j.name==='Privé'?'Log in om de naam te zien':j.missingTitle?'Documentnaam onbekend':j.name}
 function remoteRow(j,view){
  const active=S.admin&&!j.source&&Number.isSafeInteger(j.id)&&Number.isSafeInteger(j.created)&&j.created>0&&['Wacht','Vastgehouden','Verwerken','Gestopt'].includes(j.state)
  const host=['localhost','127.0.0.1','::1','unknown'].includes(j.host)?'':j.host
@@ -681,7 +687,7 @@ function edit(id,all=false){
 }
 function setopts(o){if(o.MediaType){let [paper,quality]=o.MediaType.split('_');$('options').elements.paper.value=paper;fillQuality(quality)}for(let [k,v] of Object.entries(o))if($('options').elements[k])$('options').elements[k].value=v;optionsChanged()}
 function profile(save){if(save){let o=getopts();delete o['page-ranges'];localStorage.profile=JSON.stringify(o);$('issue').textContent='Profiel bewaard op dit apparaat'}else setopts(JSON.parse(localStorage.profile||'{}'))}
-const canRefresh=()=>S&&(!modal.open||$('optionAlert'))&&!busy&&!queueBusy&&!document.hidden&&document.activeElement?.tagName!=='SELECT'
+const canRefresh=()=>S&&!$('pw')&&(!modal.open||$('optionAlert'))&&!busy&&!queueBusy&&!document.hidden&&document.activeElement?.tagName!=='SELECT'
 let ticking=false
 async function tick(){
  if(ticking||!canRefresh())return
