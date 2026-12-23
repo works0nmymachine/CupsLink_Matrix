@@ -165,7 +165,7 @@ def inspect(p,jobs,connected):
     if not connected:
         status.update(ink=None,on=0,tries=0,blocked=False,stale=False,usbRetry=0,retryAt=0,inkPending=False,why='Geen USB-verbinding met de Epson.')
         return None
-    if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None)
+    if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None,why='')
     if status.get('blocked') and not manual: return None
     if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
     with db() as d: r=d.execute("SELECT id FROM jobs WHERE state='Bij CUPS' AND detail=? AND updated<=?",(checking,now()-10)).fetchone()

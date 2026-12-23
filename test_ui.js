@@ -90,6 +90,10 @@ p.inkReading=true;assert(printProblem('Epson').text.includes('Nieuwe meting'))
 p.inkReading=false;p.ink={error:'',ink:{'Blauw (cyaan)':90}}
 printChoice='Epson';render();clearCheck(main.innerHTML)
 p.usb='';assert(printProblem('Epson').text.includes('USB'))
+p.reason=['offline-report'];assert(printProblem('Epson').off);assert.equal(printProblem('Epson').title,'Printer staat waarschijnlijk uit')
+assert(alertBox('Epson').includes('printAlert off" role="status"'))
+p.reason=['media-jam-error'];assert(!printProblem('Epson').off);assert(alertBox('Epson').includes('printAlert" role="alert"'))
+p.reason=[];p.cups=false;assert.equal(printProblem('Epson').title,'Printen geblokkeerd');p.cups=true
 p.usb='on';p.reason=['media-jam-error'];assert(printProblem('Epson').text.includes('vastgelopen'))
 p.reason=[];p.ink=null;p.last=null;p.blocked=true
 assert.equal(printProblem('Epson').title,'Afdrukstatus onbekend')`,
@@ -165,3 +169,24 @@ async function testNetworkControls(){
  console.log('Netwerkopdrachten OK')
 }
 testNetworkControls().catch(err=>{console.error(err);process.exitCode=1})
+
+async function testTick(){
+ const calls=[],doc={...sandbox.document,hidden:false,activeElement:{}}
+ await vm.runInNewContext(script.split('refresh();setInterval')[0]+
+ `S={admin:true,printer:'Epson',epson:'Epson',jobs:[{id:1,cid:9,state:'Bij CUPS',queue:'Epson',created:1,name:'a'},{id:2,state:'Concept',name:'b'},{id:3,state:'Voltooid',name:'c'}],archive:[],events:[],status:{printers:[{name:'Epson'},{name:'Laser'}],usb:'on',ready:true,cups:true,space:8000},remote:[{queue:'Epson',id:9,state:'Verwerken'},{queue:'Laser',id:10,state:'Wacht'}]}
+ api=async(url,d)=>{calls.push(d?.a||url);if(d&&fail)throw Error('CUPS');return S}
+ let fail=false
+ ;(async()=>{
+  go(0);assert(nav.innerHTML.includes('Wachtrij · 2<'))
+  await tick();assert.equal(calls.splice(0).join(),'state')
+  go(2);queueFilter='Laser';render();assert(nav.innerHTML.includes('Wachtrij · 2<'))
+  await Promise.all([tick(),tick()]);assert.equal(calls.splice(0).join(),'queue-refresh,state')
+  fail=true;await tick();assert.equal(calls.splice(0).join(),'queue-refresh,state')
+  document.hidden=true;await tick();document.hidden=false
+  document.activeElement={tagName:'SELECT'};await tick()
+  assert.equal(calls.length,0)
+  document.activeElement={};S.jobs=[];S.remote=[];render();assert(nav.innerHTML.includes('Wachtrij · 0<'))
+ })()`,{...sandbox,document:doc,assert,calls,nav:els.nav})
+ console.log('Automatisch verversen OK')
+}
+testTick().catch(err=>{console.error(err);process.exitCode=1})

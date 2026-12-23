@@ -44,6 +44,7 @@ dialog img{object-fit:contain;width:100%;height:38vh;border:none;margin:12px 0;b
 .printAlert{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin:12px 0;border-radius:10px;background:#ffeded;color:#931b23;border:1px solid #ee9b9f;border-left:5px solid #c41d29}
 .printAlert strong{display:block;font-size:16px;line-height:1.35}.printAlert p{margin:4px 0 0}.printAlert svg{flex:none;width:24px;height:24px;stroke-width:2}.printAlert button{margin-top:9px;color:inherit;border-color:currentColor;background:transparent}.card>.printAlert{margin:0;border-radius:0;border-width:1px 0 1px 5px}
 .dark .printAlert{background:#481e29;border-color:#ef6470;color:#ffced0}.dark .printAlert strong{color:#fff1f1}
+.printAlert.off,.dark .printAlert.off{background:var(--card);color:var(--sub);border-color:var(--line)}.printAlert.off strong,.dark .printAlert.off strong{color:var(--ink)}.printAlert.off svg{stroke:var(--amber)}
 .tag.jobState{font-weight:700;line-height:1.4}
 .tag.jobState.done{background:#087348;color:#fff}.dark .tag.jobState.done{background:#85edbd;color:#111827}
 .tag.jobState.failed{background:#be2034;color:#fff}.dark .tag.jobState.failed{background:#ff9caa;color:#111827}
@@ -78,6 +79,7 @@ function printProblem(q){
  const empty=Object.entries(reading?.ink||{}).filter(([,v])=>v===0).map(([k])=>k)
  const fault=reading?.error||(empty.length?'Lege cartridge · '+empty.join(', '):'')
  const stale=!p.ink||!!p.why||p.blocked||p.inkPending||p.inkReading
+ const usbGone=eps&&!p.usb
  const reasons=[]
  if(p.lost)reasons.push('CUPSLink is niet bereikbaar. Controleer je netwerk.')
  else if(p.cups===false)reasons.push('De printserver kan CUPS niet bereiken.')
@@ -85,13 +87,15 @@ function printProblem(q){
  if(S.pause)reasons.push('Het doorsturen van opdrachten is gepauzeerd.')
  if(p.space<128)reasons.push('Onvoldoende vrije opslag op de server.')
  if(S.jobs.some(j=>j.queue===q&&j.state==='Controle'))reasons.push('Controleer de onzekere opdracht in de wachtrij.')
- if(eps&&!p.usb)reasons.push('De Epson is niet via USB bereikbaar. Controleer de voeding en kabel.')
  if(selected&&p.stuck)reasons.push('De afdruk zit vast. Controleer het scherm van de printer en de wachtrij.')
  if(x?.state==='Gestopt'||selected&&p.device==='Gestopt')reasons.push('CUPS heeft de wachtrij gestopt.')
  else if(selected&&p.ready===false&&p.cups)reasons.push('CUPS accepteert geen nieuwe opdrachten.')
  const code=selected?String(p.reason||''):''
- const cause=[['media-jam','Papier vastgelopen'],['media-empty','Papier op'],['cover-open','Klep open'],['door-open','Klep open'],['marker-supply-empty','Inkt of toner op'],['toner-empty','Toner op'],['offline','Printer offline']].find(([key])=>code.includes(key))
+ const cause=[['media-jam','Papier vastgelopen'],['media-empty','Papier op'],['cover-open','Klep open'],['door-open','Klep open'],['marker-supply-empty','Inkt of toner op'],['toner-empty','Toner op'],['offline','Printer offline']].find(([key])=>code.includes(key)&&!(usbGone&&key==='offline'))
  if(cause)reasons.push(cause[1]+'. Controleer het scherm van de printer.')
+ // Without USB and without another problem the printer is most likely switched off: no alarm.
+ const off=usbGone&&!reasons.length
+ if(usbGone)reasons.push(off?'Printen is geblokkeerd tot de Epson weer via USB bereikbaar is. Zet hem aan of controleer de kabel.':'De Epson is niet via USB bereikbaar. Controleer de voeding en kabel.')
  const blocked=reasons.length>0||fault&&!stale
  if(fault){
   reasons.push((stale?'Laatste fout'+(reading.checked?' op '+date(reading.checked):'')+' · ':'')+fault+'.')
@@ -104,13 +108,13 @@ function printProblem(q){
   reasons.push('De printer geeft geen actuele status. Controleer het scherm en lees de inkt opnieuw uit.')
  }
  if(!reasons.length)return null
- return {name:x?.info||q,title:blocked?'Printen geblokkeerd':fault?'Printstoring · herstel niet bevestigd':'Afdrukstatus onbekend',text:reasons.join(' ')}
+ return {name:x?.info||q,off,title:off?'Printer staat waarschijnlijk uit':blocked?'Printen geblokkeerd':fault?'Printstoring · herstel niet bevestigd':'Afdrukstatus onbekend',text:reasons.join(' ')}
 }
 function alertBox(q,compact=false){
  const issue=printProblem(q)
  if(!issue)return ''
  const retry=!compact&&S.admin&&q===S.epson&&S.status.usb&&!S.status.inkReading&&!S.status.inkPending&&page!==0&&page!==6
- return '<section class="printAlert" role="alert"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20Z M12 9v5 M12 17v.2"/></svg><div class="grow"><strong>'+issue.title+' · '+esc(issue.name)+'</strong><p>'+esc(issue.text)+'</p>'+(retry?jobBtn('Inkt opnieuw uitlezen','ink-refresh',0):'')+'</div></section>'
+ return '<section class="printAlert'+(issue.off?' off" role="status"':'" role="alert"')+'><svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+(issue.off?'M12 3v9 M6.5 7a8 8 0 1 0 11 0':'M12 3 2 21h20Z M12 9v5 M12 17v.2')+'"/></svg><div class="grow"><strong>'+issue.title+' · '+esc(issue.name)+'</strong><p>'+esc(issue.text)+'</p>'+(retry?jobBtn('Inkt opnieuw uitlezen','ink-refresh',0):'')+'</div></section>'
 }
 function updateOptionAlert(){
  if($('optionAlert')&&$('destination'))$('optionAlert').innerHTML=alertBox($('destination').value,true)
@@ -516,7 +520,8 @@ async function savePrinter(){
 
 function render(){
  let p=S.status,active=S.jobs.filter(j=>![...finished,'Concept'].includes(j.state)).sort((a,b)=>Number(['Wacht','Gepauzeerd'].includes(a.state))-Number(['Wacht','Gepauzeerd'].includes(b.state))),draft=S.jobs.filter(j=>j.state==='Concept'),history=S.jobs.filter(j=>finished.includes(j.state)).reverse()
- $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
+ const incoming=S.remote.filter(j=>!finished.includes(j.state)&&!active.some(local=>local.cid===j.id))
+ $('nav').innerHTML='<div class="logo">'+mark()+'<span>CUPS<i>Link</i></span></div>'+[[0,0],[1,1],[2,2],[5,6]].map(([g,i])=>btn(icon(g)+(g===5?'Beheer':g===2?'Wachtrij · '+(active.length+incoming.length):pages[g]),'go('+i+')',group(page)===g?'active':'')).join('')
  let tabs={2:[[2,'Actief'],[3,'Historie']],5:[[6,'Printers'],[4,'Diagnose'],[5,'Instellingen']]}[group(page)]
  let h='<header>'+mark('mlogo')+'<h1 class="grow">'+(group(page)===5?'Beheer':pages[group(page)])+'</h1>'+btn(icon(7),"setTheme('theme',document.body.classList.contains('dark')?'light':'dark')")+(page!==1?btn(icon(6)+' Printen','go(1)','primary'):'')+'</header>'+(tabs?'<div class="tabs">'+tabs.map(([i,t])=>btn(t,'go('+i+')',page===i?'active':'')).join('')+(group(page)===2?refreshButton():'')+'</div>':'')
  if(!S.admin)h+=card('Je bent niet ingelogd',row('Je gebruikt CUPSLink als gast','Log in voor de geïmporteerde CUPS-historie en beheerfuncties.',btn('Inloggen','login()','primary')))
@@ -527,7 +532,6 @@ function render(){
  if(page!==6||!p.printers?.some(x=>x.name===focusQueue))h+=alertBox(focusQueue)
  if(p.stuck&&S.admin&&page===4)h+=row('Vastgelopen taak','Controleer de afdruk voordat je CUPS herstart.',jobBtn('Herstart CUPS','cups',0))
  if(page===2||page===3)h+=picker('queueFilter',queueFilter,true)
- const incoming=S.remote.filter(j=>!finished.includes(j.state)&&!active.some(local=>local.cid===j.id))
  const network=incoming.filter(j=>page===0||visibleQueue(j))
  if(page===2)active=active.filter(visibleQueue)
  const networkCard=card('Netwerkopdrachten · '+network.length,network.map(remoteRow).join('')||row('Geen actieve netwerkopdrachten','Controleer de historie voor afgeronde taken en de wachtrij op het verzendende apparaat.'),page===0?refreshButton():'')
@@ -570,7 +574,7 @@ function render(){
  if(page===6)h+=printerCards(p)
  if(page===5){let place=places[localStorage.place]?localStorage.place:'Amsterdam',[up,down]=sun(...places[place]),hm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'})
  h+=card('Weergave',row('Dag- en nachtmodus','Geldt voor dit apparaat. Systeem volgt de instelling van je telefoon of computer.','<div class="tools">'+Object.entries(themes).map(([k,n])=>btn(n,"setTheme('theme','"+k+"')",(localStorage.theme||'system')===k?'primary':'')).join('')+'</div>')+((localStorage.theme==='auto')?row('Locatie','Vandaag zon op '+hm(up)+' · zon onder '+hm(down)+' · nu '+(document.body.classList.contains('dark')?'donker':'licht'),'<select onchange="setTheme(\'place\',this.value)">'+Object.keys(places).map(x=>'<option'+(x===place?' selected':'')+'>'+x+'</option>').join('')+'</select>'):''))}
- if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.10','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
+ if(page===5)h+=card('Toegang · alleen CUPSLink',row(S.admin?'CUPSLink-beheerder':'Gast',S.guest?'Gasten kunnen alle documenten zien en de wachtrij wijzigen.':'Aanmelden verplicht',S.admin?jobBtn(S.guest?'Gastmodus uit':'Gastmodus aan','guest',0):'')+row('Sessie','Lokaal CUPSLink-account',S.admin?btn('Uitloggen',"api('logout',{}).then(()=>location.reload())"):btn('Inloggen','login()')))+card('Afdrukken',row('Printer',esc(queueLabel(S.printer))+(S.printer===S.epson?' · '+summary():''),btn('Printers','go(6)'))+row('Afgedrukte documenten bewaren','Geldt alleen voor CUPSLink-bestanden',S.admin?'<select onchange="action(\'days\',0,{v:this.value})">'+[0,1,7,30].map(x=>'<option value="'+x+'" '+(x==S.days?'selected':'')+'>'+(x?x+' dagen':'Direct wissen')+'</option>').join('')+'</select>':'')+row('Automatisch doorsturen · alleen CUPSLink','Pauzeren in CUPSLink heeft geen invloed op opdrachten die rechtstreeks naar poort 8631 gaan.')+row('CUPSLink 0.2.11','Lokale opslag · historie 1 jaar · gebeurtenissen 30 dagen'))
  let focus=document.activeElement.id==='find',pos=focus?$('find').selectionStart:0
  main.innerHTML=h
  if(focus){$('find').focus();$('find').setSelectionRange(pos,pos)}
@@ -664,5 +668,16 @@ function edit(id,all=false){
 }
 function setopts(o){if(o.MediaType){let [paper,quality]=o.MediaType.split('_');$('options').elements.paper.value=paper;fillQuality(quality)}for(let [k,v] of Object.entries(o))if($('options').elements[k])$('options').elements[k].value=v;optionsChanged()}
 function profile(save){if(save){let o=getopts();delete o['page-ranges'];localStorage.profile=JSON.stringify(o);$('issue').textContent='Profiel bewaard op dit apparaat'}else setopts(JSON.parse(localStorage.profile||'{}'))}
-refresh();setInterval(()=>{if(S&&(!modal.open||$('optionAlert'))&&!busy&&!document.hidden&&document.activeElement?.tagName!=='SELECT')refresh()},6000)
+const canRefresh=()=>S&&(!modal.open||$('optionAlert'))&&!busy&&!queueBusy&&!document.hidden&&document.activeElement?.tagName!=='SELECT'
+let ticking=false
+async function tick(){
+ if(ticking||!canRefresh())return
+ ticking=true
+ try{
+  // Read CUPS live on the queue page. On failure the state below still reports the problem.
+  if(page===2)await api('action',{a:'queue-refresh'}).catch(()=>{})
+  if(canRefresh())await refresh()
+ }finally{ticking=false}
+}
+refresh();setInterval(tick,6000);document.addEventListener('visibilitychange',tick)
 </script></html>

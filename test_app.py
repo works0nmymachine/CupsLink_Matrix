@@ -181,6 +181,10 @@ class TestQueue(unittest.TestCase):
             self.assertFalse(app.status['inkPending'])
             self.assertEqual(app.status['ink']['ink']['Zwart'],52)
         app.inspect(self.p,{},False)
+        self.assertIn('Geen USB',app.status['why'])
+        app.inspect(self.p,{},True)
+        self.assertEqual(app.status['why'],'')
+        app.inspect(self.p,{},False)
 
     def test_managed_class_and_test_page(self):
         from unittest.mock import Mock,patch
