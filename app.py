@@ -296,7 +296,7 @@ def admin_network_log(d,history,live,events):
         if source:
             item.update(ip=source['ip'],device=source['hostname'])
         if custom:
-            item.update(customTitle=custom['custom_title'],customDevice=custom['custom_device'])
+            # Labels from 0.2.10 and 0.2.11 stay visible. They can no longer be edited.
             if custom['custom_title']: item['name']=custom['custom_title']
             if custom['custom_device']: item['device']=custom['custom_device']
         item['missingTitle']=item['name']=='Privé'
@@ -837,23 +837,6 @@ def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('queue-refresh','batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
     if a=='queue-refresh' or a=='cancel-network': return queue_action(data)
-    if a=='network-label':
-        cid,created,q=data.get('id'),data.get('created'),data.get('queue')
-        if type(cid)!=int or type(created)!=int or not isinstance(q,str) or created<=0:
-            raise HTTPException(400,'Ongeldige opdracht')
-        title=safe_title(data.get('title'))
-        device=safe_title(data.get('device'))[:100]
-        with db() as d:
-            row=d.execute("""SELECT payload FROM cups_archive WHERE queue=? AND cid=? AND created=?
-                             AND local_id IS NULL""",(q,cid,created)).fetchone()
-            if not ((row and json.loads(row['payload']).get('source')=='CUPS') or
-                    any(j['id']==cid and j['queue']==q and j['created']==created for j in remote)):
-                raise HTTPException(409,'Ververs de wachtrij en probeer opnieuw.')
-            d.execute("""INSERT INTO ipp_sources(queue,cid,created,custom_title,custom_device)
-                         VALUES(?,?,?,?,?) ON CONFLICT(queue,cid,created) DO UPDATE SET
-                         custom_title=excluded.custom_title,custom_device=excluded.custom_device""",
-                      (q,cid,created,title,device))
-        return True
     if a=='ink-refresh':
         with lock:
             if not status.get('usb'): raise HTTPException(409,'Epson niet via USB verbonden')
@@ -898,6 +881,7 @@ def act(req:Request,data:dict):
                 # Goes straight to CUPS with the queue defaults, outside the CUPSLink queue.
                 try: cid=connection().printTestPage(data['v'],title='CUPSLink testpagina')
                 except Exception as e: raise HTTPException(409,'CUPS weigerde de testpagina: '+str(e)[:200])
+                record_title(data['v'],cid,now(),'Testpagina','')
             event(d,f'Testpagina naar CUPS · {data["v"]} · CUPS-opdracht {cid}')
             return True
         if a=='defaults':

@@ -48,7 +48,7 @@ cards(h){assert(h.includes('Naam wijzigen'));assert(!h.includes('Netwerknaam ·'
 },guestCards(h){assert(!h.includes('Naam wijzigen'));assert(!h.includes('Printer toevoegen'));assert(!h.includes('Verwijderen'))},
 help(h){for(const k of ['USB','Netwerk','Driver','IPP-test'])assert(h.includes(k))},
 checkPicker(h){assert(h.includes('value="Epson" selected'));assert(h.includes('value="Laser"'))},
-checkFiltered(h){assert(h.includes('Printhistorie · 1<'));assert(h.includes('Laser · CUPS #1'))},
+checkFiltered(h){assert(h.includes('Printhistorie · 1<'));assert(h.includes('<small>CUPS #1</small>'))},
 checkHistory(h){
  assert(h.includes('Printhistorie · 139'))
  assert.equal((h.match(/Archief-/g)||[]).length,5)
@@ -157,7 +157,7 @@ async function testNetworkControls(){
   assert(main.innerHTML.includes('syncQueue(144,11)'))
  }
  const example=remoteRow({...S.remote[0],device:'OPPO <test>',ip:'192.168.2.9',missingTitle:true})
- assert(example.includes('Documentnaam onbekend')&&example.includes('192.168.2.9')&&!example.includes('<test>')&&example.includes('editLabels(143,10)'))
+ assert(example.includes('Documentnaam onbekend')&&example.includes('192.168.2.9')&&!example.includes('<test>')&&!example.includes('Namen'))
  assert(!remoteRow({...S.remote[0],source:'CUPS',state:'Geannuleerd'}).includes('Annuleren'))
  ;(async()=>{await syncQueue(143,10);await syncQueue();S.admin=false;go(2);assert(!main.innerHTML.includes('cancelNetwork'))})()`
  await vm.runInNewContext(code,{...sandbox,assert,confirm:s=>{questions.push(s);return true},submit:async(path,d)=>{requests.push(d);return {refreshed:true}}})
@@ -190,3 +190,20 @@ async function testTick(){
  console.log('Automatisch verversen OK')
 }
 testTick().catch(err=>{console.error(err);process.exitCode=1})
+
+vm.runInNewContext(script.split('refresh();setInterval')[0]+
+`const now=Math.floor(Date.now()/1000)
+S={admin:true,printer:'Epson',epson:'Epson',events:[],remote:[],status:{printers:[{name:'Epson',info:'Thuis'}],usb:'on',ready:true,cups:true,space:8000},
+ jobs:[{id:4,cid:150,state:'Voltooid',queue:'Epson',created:now,name:'Bon.pdf',pages:1,detail:'Voltooid',available:true}],
+ archive:[{id:149,source:'CUPS',state:'Voltooid',queue:'Epson',created:1000000000,name:'HelpOut',device:'mac<b>.home',ip:'192.168.2.10',kib:1104,detail:''},{id:148,source:'CUPS',state:'Geannuleerd',queue:'Epson',created:1000000000,name:'Oud',kib:787,detail:'Fout <x>'}]}
+go(3);let h=main.innerHTML
+assert.equal(h.match(/class="day"/g).length,2)
+assert(h.includes('>Vandaag<')&&h.includes('zondag 9 september 2001'.replace('z','Z')))
+assert(h.includes('1,1 MB')&&h.includes('787 KB')&&h.includes('1 pag.')&&h.includes('CUPSLink #4 · CUPS #150'))
+assert(h.includes('mac&#60;b&#62;<')&&h.includes('<small>192.168.2.10</small>')&&h.includes('Fout &#60;x&#62;'))
+assert(!h.includes('<small>Voltooid</small>')&&!h.includes('Thuis</small>')&&!h.includes('Namen'))
+S.status.printers.push({name:'Laser'});render();assert(main.innerHTML.includes('CUPS #149 · Thuis'))
+go(1);assert(main.innerHTML.includes("printerAction(0,'testpage')"))
+S.admin=false;render();assert(!main.innerHTML.includes('testpage'))
+go(3);assert(!main.innerHTML.includes('192.168.2.10'))`,{...sandbox,assert})
+console.log('Historietabel OK')
