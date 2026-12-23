@@ -96,7 +96,14 @@ p.reason=['media-jam-error'];assert(!printProblem('Epson').off);assert(alertBox(
 p.reason=[];p.cups=false;assert.equal(printProblem('Epson').title,'Printen geblokkeerd');p.cups=true
 p.usb='on';p.reason=['media-jam-error'];assert(printProblem('Epson').text.includes('vastgelopen'))
 p.reason=[];p.ink=null;p.last=null;p.blocked=true
-assert.equal(printProblem('Epson').title,'Afdrukstatus onbekend')`,
+assert.equal(printProblem('Epson'),null)
+assert(alertBox('Epson').includes('off" role="status"')&&alertBox('Epson').includes('Inktstatus onbekend'))
+assert(job({id:1,state:'Wacht',queue:'Epson',pages:1}).includes('>Wacht<'))
+p.printers[0].state='Bezig';assert.equal(alertBox('Epson'),'');p.printers[0].state='Gereed'
+S.remote=[{queue:'Epson',id:9,state:'Verwerken'}];assert.equal(alertBox('Epson'),'');S.remote=[]
+S.jobs=[{queue:'Epson',id:9,state:'Bij CUPS'}];assert.equal(alertBox('Epson'),'');S.jobs=[]
+p.stuck=true;p.printers[0].state='Bezig';assert(alertBox('Epson').includes('role="alert"')&&alertBox('Epson').includes('zit vast'))
+p.stuck=false;p.blocked=false;assert.equal(alertBox('Epson'),'')`,
 {...sandbox,assert,document:{...sandbox.document,getElementById:k=>k==='destination'?{value:'Epson'}:els[k]},staleCheck(h){
  assert(h.includes('role="alert"')&&h.includes('herstel niet bevestigd')&&h.includes('Blauw (cyaan)'))
  assert(!h.includes('CUPS · Gereed')&&!h.includes('>USB verbonden<'))
