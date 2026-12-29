@@ -84,6 +84,11 @@ def usb():
                 return (path.parent/'power/control').read_text().strip()
         except OSError: continue
     return ''
+def check_usb():
+    status.update(usb=usb(),usbChecked=now())
+    if status['usb']: status['usbSeen']=now()
+    return status['usb']
+
 def connection():
     import cups
     return cups.Connection(host='/run/cups/cups.sock')
@@ -165,7 +170,7 @@ def inspect(p,jobs,connected):
     if not connected:
         status.update(ink=None,on=0,tries=0,blocked=False,stale=False,usbRetry=0,retryAt=0,inkPending=False,why='Geen USB-verbinding met de Epson.')
         return None
-    if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None)
+    if not status.get('on'): status.update(on=now(),tries=0,blocked=False,read=None,why='')
     if status.get('blocked') and not manual: return None
     if p.get('printer-state')!=3 or any(j.get('job-state') in (3,5) for j in jobs.values()): return None
     with db() as d: r=d.execute("SELECT id FROM jobs WHERE state='Bij CUPS' AND detail=? AND updated<=?",(checking,now()-10)).fetchone()
@@ -296,7 +301,7 @@ def admin_network_log(d,history,live,events):
         if source:
             item.update(ip=source['ip'],device=source['hostname'])
         if custom:
-            item.update(customTitle=custom['custom_title'],customDevice=custom['custom_device'])
+            # Labels from 0.2.10 and 0.2.11 stay visible. They can no longer be edited.
             if custom['custom_title']: item['name']=custom['custom_title']
             if custom['custom_device']: item['device']=custom['custom_device']
         item['missingTitle']=item['name']=='Privé'
@@ -485,13 +490,16 @@ def worker():
     with db() as d:
         status['last']=json.loads(get(d,'ink') or 'null')
         printer=get(d,'queue') or printer
+        status['usbSeen']=int(get(d,'usb-seen','0'))
     n=0
     while True:
         try:
             if n%60==0: clean()
             n+=1
-            power=usb()
-            status.update(usb=power,space=shutil.disk_usage(root).free//1048576,checked=now())
+            power=check_usb()
+            if power and n%12==1:
+                with db() as d: put(d,'usb-seen',status['usbSeen'])
+            status.update(space=shutil.disk_usage(root).free//1048576,checked=now())
             if n%10==1:
                 status['avahi']=subprocess.run(['systemctl','is-active','--quiet','avahi-daemon'],timeout=3,stderr=subprocess.DEVNULL).returncode==0
                 try: status['config']='Ongeldige regel in de CUPS-configuratie' if re.search(r'(?m)^JobPrivateValues\s+none\s*$',Path('/etc/cups/cupsd.conf').read_text()) else ''
@@ -581,6 +589,8 @@ def logout(req:Request):
 
 @app.get('/state')
 def read(req:Request):
+    # The worker can wait up to 20 seconds for an ink reading. Check the cable at every request.
+    if not demo: check_usb()
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
         history=archived(d) if req.state.admin else []
@@ -837,23 +847,6 @@ def act(req:Request,data:dict):
     a=data.get('a')
     if a not in ('queue-refresh','batch','send','edit','copy','hold','resume','up','down','cancel','failed','black') and not req.state.admin: raise HTTPException(403,'Log in als beheerder')
     if a=='queue-refresh' or a=='cancel-network': return queue_action(data)
-    if a=='network-label':
-        cid,created,q=data.get('id'),data.get('created'),data.get('queue')
-        if type(cid)!=int or type(created)!=int or not isinstance(q,str) or created<=0:
-            raise HTTPException(400,'Ongeldige opdracht')
-        title=safe_title(data.get('title'))
-        device=safe_title(data.get('device'))[:100]
-        with db() as d:
-            row=d.execute("""SELECT payload FROM cups_archive WHERE queue=? AND cid=? AND created=?
-                             AND local_id IS NULL""",(q,cid,created)).fetchone()
-            if not ((row and json.loads(row['payload']).get('source')=='CUPS') or
-                    any(j['id']==cid and j['queue']==q and j['created']==created for j in remote)):
-                raise HTTPException(409,'Ververs de wachtrij en probeer opnieuw.')
-            d.execute("""INSERT INTO ipp_sources(queue,cid,created,custom_title,custom_device)
-                         VALUES(?,?,?,?,?) ON CONFLICT(queue,cid,created) DO UPDATE SET
-                         custom_title=excluded.custom_title,custom_device=excluded.custom_device""",
-                      (q,cid,created,title,device))
-        return True
     if a=='ink-refresh':
         with lock:
             if not status.get('usb'): raise HTTPException(409,'Epson niet via USB verbonden')
@@ -898,6 +891,7 @@ def act(req:Request,data:dict):
                 # Goes straight to CUPS with the queue defaults, outside the CUPSLink queue.
                 try: cid=connection().printTestPage(data['v'],title='CUPSLink testpagina')
                 except Exception as e: raise HTTPException(409,'CUPS weigerde de testpagina: '+str(e)[:200])
+                record_title(data['v'],cid,now(),'Testpagina','')
             event(d,f'Testpagina naar CUPS · {data["v"]} · CUPS-opdracht {cid}')
             return True
         if a=='defaults':

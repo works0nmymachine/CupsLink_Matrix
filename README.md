@@ -1,4 +1,4 @@
-# CUPSLink 0.2.11
+# CUPSLink 0.2.15
 
 ## Eén netwerkpoort voor Matrix
 
@@ -66,7 +66,13 @@ CUPSLink leest de naam, locatie, deelstatus en standaardprinter na een wijziging
 
 ## Printers en opdrachten
 
-Onder Historie staan lopende opdrachten boven de afgeronde taken. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
+Onder Historie staan lopende opdrachten boven de afgeronde taken. De afgeronde taken staan per dag in een tabel. De printernaam staat er alleen bij als er meer dan één printer is. Een printerfilter kan opdrachten van andere printers verbergen. Controleer bij ontbrekende opdrachten ook de wachtrij van het verzendende apparaat.
+
+## Testpagina en afdrukkwaliteit
+
+Kies als beheerder **Printen → Testpagina printen**. De pagina gaat direct naar CUPS met de standaardinstellingen van de gekozen printer.
+
+De Epson-driver kent bij gewoon papier, mat papier, ultraglanzend fotopapier en enveloppen twee kwaliteiten. Glanzend en halfglanzend fotopapier hebben er drie. CUPSLink biedt ze allemaal aan bij Printopties.
 
 ## Automatisch vinden op het lokale netwerk
 
@@ -78,15 +84,17 @@ CUPSLink vermeldt op IPP en IPPS hetzelfde printerpad, de UUID indien beschikbaa
 
 ## Netwerkopdrachten beheren
 
-Gebruik **Verversen** bij Netwerkopdrachten, Actief of Historie om de actuele CUPS-lijst op te vragen. De knop verstuurt geen documenten en vraagt geen inktmeting aan. Als beheerder kun je bij een actieve netwerkopdracht **Annuleren** kiezen. Controleer het CUPS-nummer en de printer voordat je bevestigt. Reeds verstuurde pagina’s kunnen nog uit de printer komen. De volgende opdracht kan direct starten. Wil je beide opdrachten stoppen, annuleer dan eerst de wachtende taak. De historie blijft beschikbaar. Wacht bij een inktstoring tot de printer vrij is en kies daarna **Inkt opnieuw uitlezen**.
+**Wachtrij → Actief** haalt de actuele CUPS-lijst elke zes seconden automatisch op zolang de pagina zichtbaar is. Het getal achter Wachtrij in het menu telt alle actieve opdrachten van alle printers. Gebruik **Verversen** bij Netwerkopdrachten, Actief of Historie om de lijst direct op te vragen. De knop verstuurt geen documenten en vraagt geen inktmeting aan. Als beheerder kun je bij een actieve netwerkopdracht **Annuleren** kiezen. Controleer het CUPS-nummer en de printer voordat je bevestigt. Reeds verstuurde pagina’s kunnen nog uit de printer komen. De volgende opdracht kan direct starten. Wil je beide opdrachten stoppen, annuleer dan eerst de wachtende taak. De historie blijft beschikbaar. Wacht bij een inktstoring tot de printer vrij is en kies daarna **Inkt opnieuw uitlezen**.
 
 ## Documentnamen bij netwerkopdrachten
 
 CUPSLink leest bij nieuwe netwerkopdrachten op 8631 de meegestuurde documentnaam of opdrachttitel. Zonder bruikbare titel ziet de beheerder **Documentnaam onbekend**. CUPSLink slaat het bron-IP op en vraagt op de achtergrond de hostnaam op. Die kan afwijken van de naam op de telefoon. Bij een printserver als tussenstation zie je dat tussenstation. De naam is geen identiteitsbewijs.
 
-In **Wachtrij → Actief** en **Historie** kan de beheerder via **Namen** een documentnaam en apparaat voor één netwerkopdracht invullen, ook voor een oudere opdracht. Wis het veld om de automatische waarde te herstellen. Je kunt op naam of IP-adres zoeken. De oorspronkelijke gegevens blijven in **Gebeurtenissen** staan. Het log kan documentnamen, apparaatnamen en IP-adressen bevatten. Controleer het voordat je het deelt. Deze aanvullende gegevens zijn alleen voor beheerders zichtbaar en worden een jaar bewaard, waarvan 30 dagen in Gebeurtenissen. CUPSLink bewaart hiervoor geen tweede exemplaar van het document.
+Je kunt in **Historie** zoeken op naam of IP-adres. Het log bij **Gebeurtenissen** kan documentnamen, apparaatnamen en IP-adressen bevatten. Controleer het voordat je het deelt. Deze gegevens zijn alleen voor beheerders zichtbaar en worden een jaar bewaard, waarvan 30 dagen in Gebeurtenissen. CUPSLink bewaart hiervoor geen tweede exemplaar van het document. Namen die je in 0.2.10 of 0.2.11 zelf hebt ingevuld blijven zichtbaar.
 
 ## Afdrukstatus
+
+CUPSLink controleert de printer automatisch. Overzicht en Beheer tonen wanneer de Epson voor het laatst is gecontroleerd en voor het laatst via USB verbonden was. Is alleen de USB-verbinding van de Epson weg, dan staat hij waarschijnlijk uit en verschijnt een rustige melding. Rood blijft voor fouten zoals vastgelopen papier, een lege cartridge of een gestopte wachtrij. Een mislukte inktmeting blokkeert het printen niet en geeft een neutrale melding. Tijdens het printen kan de Epson niet worden uitgelezen en blijft die melding weg.
 
 Overzicht, Printen en Beheer tonen een rode waarschuwing bij een blokkade. Bij een mislukte meting blijft de laatste fout zichtbaar met de meettijd. Controleer de printer, verhelp de fout en kies **Inkt opnieuw uitlezen**. Controleer de wachtrij voordat je een bestand opnieuw verstuurt.
 
@@ -128,7 +136,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.11 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.15 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

@@ -181,6 +181,10 @@ class TestQueue(unittest.TestCase):
             self.assertFalse(app.status['inkPending'])
             self.assertEqual(app.status['ink']['ink']['Zwart'],52)
         app.inspect(self.p,{},False)
+        self.assertIn('Geen USB',app.status['why'])
+        app.inspect(self.p,{},True)
+        self.assertEqual(app.status['why'],'')
+        app.inspect(self.p,{},False)
 
     def test_managed_class_and_test_page(self):
         from unittest.mock import Mock,patch
@@ -203,6 +207,33 @@ class TestQueue(unittest.TestCase):
             self.assertEqual(self.client.get('/state').json()['archive'][0]['queue'],'Epson')
             c.getClasses.return_value={'Home':['Laser','Epson']}
             self.assertEqual(len(app.printers(c)),3)
+
+    def test_usb_checked_at_request(self):
+        from unittest.mock import patch
+        with patch.object(app,'demo',False),patch.dict(app.status),patch.object(app,'now',side_effect=lambda:clock[0]):
+            read=lambda:self.client.get('/state').json()['status']
+            clock=[app.sessions[self.client.cookies['cl']]-100]
+            with patch.object(app,'usb',return_value='on'): v=read()
+            self.assertEqual((v['usb'],v['usbSeen'],v['usbChecked']),('on',clock[0],clock[0]))
+            seen=clock[0];clock[0]+=50
+            with patch.object(app,'usb',return_value=''): v=read()
+            self.assertEqual((v['usb'],v['usbSeen'],v['usbChecked']),('',seen,clock[0]))
+
+    def test_testpage(self):
+        from unittest.mock import Mock,patch
+        c=Mock()
+        c.printTestPage.return_value=77
+        j={'job-printer-uri':'ipp://localhost/printers/Epson','job-state':5,'time-at-creation':app.now()}
+        with patch.object(app,'demo',False),patch.object(app,'connection',return_value=c),patch.object(app,'remote',[]),patch.dict(app.status,printers=[dict(name='Epson')]):
+            post=lambda q:self.client.post('/action',json={'a':'testpage','v':q}).status_code
+            self.assertEqual(post('Laser'),400)
+            self.assertEqual(post('Epson'),200)
+            c.printTestPage.assert_called_once_with('Epson',title='CUPSLink testpagina')
+            app.update_remote({77:j})
+            self.assertEqual(self.client.get('/state').json()['remote'][0]['name'],'Testpagina')
+            self.act('guest')
+            self.client.cookies.clear()
+            self.assertEqual(post('Epson'),403)
 
     def test_alias_retirement(self):
         import retire_alias as m
@@ -584,7 +615,6 @@ class TestQueue(unittest.TestCase):
         ts=app.now()
         j={'job-printer-uri':'ipp://localhost/printers/Epson','job-state':5,'time-at-creation':ts}
         read=lambda:self.client.get('/state').json()
-        edit=dict(a='network-label',queue='Epson',id=146,created=ts,title='Les.pdf',device='Mijn OPPO')
         with patch.object(app,'remote',[]),patch.object(app.threading.Thread,'start',lambda t:t.run()),patch.object(app.subprocess,'run',return_value=Mock(stdout=b'192.168.2.9 oppo.home')):
             app.update_remote({146:j})
             app.record_title('Epson',146,ts,'','','192.168.2.9')
@@ -593,18 +623,15 @@ class TestQueue(unittest.TestCase):
             item=read()['remote'][0]
             self.assertTrue(any('oppo.home · 192.168.2.9' in e['msg'] for e in read()['events']))
             self.assertEqual((item['device'],item['ip'],item['missingTitle']),('oppo.home','192.168.2.9',True))
-            self.assertEqual(self.client.post('/action',json={**edit,'created':ts+1}).status_code,409)
-            self.assertEqual(self.client.post('/action',json=edit).status_code,200)
+            # Labels saved by 0.2.10 and 0.2.11 stay visible after the editor was removed.
+            with app.db() as d: d.execute("UPDATE ipp_sources SET custom_title='Les.pdf',custom_device='Mijn OPPO' WHERE cid=146")
             app.archive_jobs({146:{**j,'job-state':9}},['Epson'])
             app.update_remote({146:{**j,'time-at-creation':ts+3600}})
             self.assertNotIn('ip',read()['remote'][0])
             entry=read()['archive'][0]
             self.assertEqual((entry['name'],entry['device']),('Les.pdf','Mijn OPPO'))
-            self.assertEqual(self.client.post('/action',json={**edit,'title':'','device':''}).status_code,200)
-            self.assertEqual(read()['archive'][0]['device'],'oppo.home')
             self.act('guest')
             self.client.cookies.clear()
-            self.assertEqual(self.client.post('/action',json=edit).status_code,403)
             self.assertNotIn('192.168.2.9',str(read()))
 
     def test_cancel_network_job(self):
