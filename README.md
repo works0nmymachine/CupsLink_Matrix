@@ -1,4 +1,4 @@
-# CUPSLink 0.2.10
+# CUPSLink 0.2.11
 
 ## Eén netwerkpoort voor Matrix
 
@@ -30,6 +30,17 @@ Dit herstelt de configuratie en programmabestanden van vóór de overstap en beh
 ### Toegang en grenzen
 
 Gebruik uitsluitend op een vertrouwd privé-IPv4-subnet. Elk apparaat op dat subnet kan zonder webaccount naar gedeelde printers printen. Gewoon IPP verzendt documenten onversleuteld. De eerdere CUPS-netwerkregels zien een lokale verbinding en beperken afzonderlijke netwerkgebruikers niet meer. Deel alleen printers die voor het hele subnet bestemd zijn. Laat TCP 8631 alleen vanaf het thuisnetwerk toe. Publiceer de dienst nooit op internet.
+
+CUPSLink weigert standaard verbindingen van buiten het LAN, ook via Tailscale. Sta je tailnet toe met een eigen systemd-instelling. Updates laten deze staan.
+
+```bash
+sudo mkdir -p /etc/systemd/system/cupslink.service.d
+printf '[Service]\nEnvironment=PRINT_VPN=100.64.0.0/10\n' | sudo tee /etc/systemd/system/cupslink.service.d/tailscale.conf
+sudo systemctl daemon-reload
+sudo systemctl restart cupslink
+```
+
+Elk apparaat dat volgens je Tailscale-regels bij de server mag, kan dan ook zonder webaccount printen. Verwijder het bestand en herstart CUPSLink om dit terug te draaien.
 
 De IPP-ingang accepteert Print-Job, Validate-Job, Create-Job, Send-Document, Cancel-Job, Get-Job-Attributes en Get-Printer-Attributes. Maximaal vier gelijktijdige verzoeken van elk 128 MiB. Vervolgacties vereisen hetzelfde bron-IP en een recente taak in het procesgeheugen (maximaal 24 uur, vervalt bij herstart). Gebruik voor volledig wachtrijbeheer de webinterface of lokaal lpstat op de server. Deze versie ondersteunt geen externe CUPS-beheeropdrachten, Get-Jobs, HTTP Upgrade naar TLS of algemene CUPS-serverdetectie via lpstat -h. Sommige clients kunnen daardoor beperkingen hebben.
 
@@ -117,7 +128,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.10 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.11 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

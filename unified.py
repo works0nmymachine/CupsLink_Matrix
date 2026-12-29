@@ -122,7 +122,7 @@ async def adopt(client,context,config,state):
     finally:
         if client is not None: client.close()
 
-async def listen(listener,context,web,network):
+async def listen(listener,context,web,networks):
     config=uvicorn.Config(web,http='h11',ws='none',interface='asgi3',lifespan='off',
                           proxy_headers=False,server_header=False,timeout_keep_alive=10)
     config.load()
@@ -133,7 +133,7 @@ async def listen(listener,context,web,network):
     try:
         while True:
             client,peer=await loop.sock_accept(listener)
-            if ipaddress.ip_address(peer[0]) not in network or len(pending)+len(state.connections)>=96:
+            if not any(ipaddress.ip_address(peer[0]) in n for n in networks) or len(pending)+len(state.connections)>=96:
                 client.close()
                 continue
             t=asyncio.create_task(adopt(client,context,config,state))
@@ -148,6 +148,8 @@ async def listen(listener,context,web,network):
 async def main():
     address=os.environ['ADDRESS']
     network=ipaddress.ip_network(os.environ['PRINT_LAN'])
+    # Optional VPN range, for example Tailscale. Unset means LAN only.
+    networks=[network,*map(ipaddress.ip_network,os.getenv('PRINT_VPN','').split())]
     interface=socket.if_nametoindex(os.environ['PRINT_INTERFACE'])
     if ipaddress.ip_address(address) not in network: raise ValueError('Onjuist LAN-adres')
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -156,7 +158,7 @@ async def main():
     listener=socket.create_server((address,PORT),backlog=100)
     app.start()
     threading.Thread(target=advertiser,args=(address,interface),daemon=True).start()
-    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address,app.record_title,standard=app.epson),network))
+    task=asyncio.create_task(listen(listener,context,Bridge(app.app,app.connection,address,app.record_title,standard=app.epson),networks))
     for sig in (signal.SIGTERM,signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig,task.cancel)
     try: await task

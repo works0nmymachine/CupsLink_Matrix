@@ -82,7 +82,8 @@ class Unified(unittest.IsolatedAsyncioTestCase):
         ctx.load_cert_chain(cert,key)
         sock=socket.create_server(('127.0.0.1',0))
         self.port=sock.getsockname()[1]
-        self.task=asyncio.create_task(unified.listen(sock,ctx,self.bridge,ipaddress.ip_network('127.0.0.0/8')))
+        self.networks=[ipaddress.ip_network('127.0.0.0/8')]
+        self.task=asyncio.create_task(unified.listen(sock,ctx,self.bridge,self.networks))
     async def asyncTearDown(self):
         self.task.cancel()
         try: await self.task
@@ -114,6 +115,14 @@ class Unified(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(attrs[b'uri-authentication-supported'],[b'none']*(1 if tls else 2))
             self.assertNotIn(b'localhost',reply)
             self.assertNotIn('Cookie',self.server.calls[-1][1])
+
+    async def test_allowed_networks(self):
+        lan,vpn=map(ipaddress.ip_network,('192.168.2.0/24','127.0.0.0/8'))
+        self.networks[:]=[lan]
+        with self.assertRaises((OSError,http.client.HTTPException)):
+            await asyncio.to_thread(self.request,None,'/',True)
+        self.networks[:]=[lan,vpn]
+        self.assertEqual((await asyncio.to_thread(self.request,None,'/',True))[0],200)
 
     async def test_android_standard_path(self):
         self.bridge.standard='Epson'
