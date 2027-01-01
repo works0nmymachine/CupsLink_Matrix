@@ -515,6 +515,32 @@ class TestQueue(unittest.TestCase):
                 Path(tmp,'Q.ppd').write_text('*Ink MONO/Mono: ""\n*DefaultInk: COLOR\n')
                 self.assertFalse(admin.defaults(['Q','Ink=MONO'],Path(tmp)))
             finally: admin.run=old
+    def test_draft_quality(self):
+        import tempfile,admin
+        normal=b'*MediaType PLAIN_NORMAL/plain papers-Standard: "<</HWResolution[360 360]>>setpagedevice"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            ppd=Path(tmp,'Q.ppd')
+            ppd.write_bytes(normal+b'*DefaultMediaType: PLAIN_NORMAL\n')
+            calls=[]
+            old=admin.run
+            def run(*a):
+                calls.append(a[:4])
+                ppd.write_bytes(Path(a[4]).read_bytes())
+                return True
+            admin.run=run
+            try:
+                self.assertTrue(admin.draft('Q',Path(tmp)))
+                self.assertTrue(admin.draft('Q',Path(tmp)))
+                self.assertEqual(calls,[('/usr/sbin/lpadmin','-p','Q','-P')])
+                draft=normal.replace(b'NORMAL/plain papers-Standard',b'DRAFT/plain papers-Draft')
+                self.assertEqual(ppd.read_bytes(),normal+draft+b'*DefaultMediaType: PLAIN_NORMAL\n')
+                ppd.write_bytes(b'*MediaType OTHER/x: ""\n')
+                self.assertFalse(admin.draft('Q',Path(tmp)))
+                self.assertEqual(len(calls),1)
+            finally: admin.run=old
+        i=self.upload()
+        self.assertEqual(self.act('send',i,{'PageSize':'A4','MediaType':'PLAIN_DRAFT'}).status_code,200)
+        self.assertEqual(app.defaults['MediaType'],'PLAIN_NORMAL')
     def test_leave_d4(self):
         import socket
         a,b=socket.socketpair()

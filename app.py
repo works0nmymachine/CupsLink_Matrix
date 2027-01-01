@@ -664,7 +664,7 @@ def upload(req:Request,body:bytes=Body(...)):
 # Option names and values come from the Epson ESC/P-R driver (PPD).
 sizes=['A4','TA4','A5','A6','B5','Letter','TLetter','Legal','4X6FULL','T4X6FULL','2L','T2L','L','TL','INDEX5','8x10','T8x10','4X7','T4X7','ENV10','ENVC6']
 borderless=[s for s in sizes if s[0]=='T']
-papers=['PLAIN_NORMAL','PLAIN_HIGH','PMMATT_NORMAL','PMMATT_HIGH','PLATINA_NORMAL','PLATINA_HIGH','PMPHOTO_DRAFT','PMPHOTO_NORMAL','PMPHOTO_HIGH','PSGLOS_DRAFT','PSGLOS_NORMAL','PSGLOS_HIGH','ENV_NORMAL','ENV_HIGH']
+papers=['PLAIN_DRAFT','PLAIN_NORMAL','PLAIN_HIGH','PMMATT_NORMAL','PMMATT_HIGH','PLATINA_NORMAL','PLATINA_HIGH','PMPHOTO_DRAFT','PMPHOTO_NORMAL','PMPHOTO_HIGH','PSGLOS_DRAFT','PSGLOS_NORMAL','PSGLOS_HIGH','ENV_NORMAL','ENV_HIGH']
 defaults={'PageSize':'A4','MediaType':'PLAIN_NORMAL','Ink':'COLOR','fit-to-page':'true'}
 def validate(opts,pages):
     if not isinstance(opts,dict): raise HTTPException(400,"Ongeldige opties")

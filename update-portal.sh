@@ -100,6 +100,7 @@ from switch_port import verify_jobs
 from pathlib import Path
 verify_jobs(cups.Connection(host='/run/cups/cups.sock'),sys.argv[1],json.loads(Path(sys.argv[2]).read_text()))
 PYTHON
+/usr/bin/python3 -c 'import admin,sys; admin.draft(sys.argv[1])' "$queue" || echo 'Concept niet toegevoegd. De rest van de update gaat door.'
 systemctl start cupslink.service
 /usr/bin/python3 switch_port.py check "$addr" "$queue"
 systemctl is-active --quiet cupslink.service
@@ -135,5 +136,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.14 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.15 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"

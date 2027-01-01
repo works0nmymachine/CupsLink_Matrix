@@ -1,4 +1,4 @@
-# CUPSLink 0.2.14
+# CUPSLink 0.2.15
 
 ## Eén netwerkpoort voor Matrix
 
@@ -63,6 +63,10 @@ Kies als beheerder **Printen → Testpagina printen**. De pagina gaat direct naa
 
 De Epson-driver kent bij gewoon papier, mat papier, ultraglanzend fotopapier en enveloppen twee kwaliteiten. Glanzend en halfglanzend fotopapier hebben er drie. CUPSLink biedt ze allemaal aan bij Printopties.
 
+Voor gewoon papier voegt CUPSLink daar **Concept (snelst)** aan toe. Epson laat die stand weg uit het PPD-bestand van de XP-322, maar de driver kent hem wel. Opdrachten uit CUPSLink sturen Concept direct mee. Om Concept als standaard voor de wachtrij te kunnen kiezen, zet `update-portal.sh` één regel in het PPD-bestand. Na een update van `printer-driver-escpr` kan die regel weg zijn. Draai dan `sudo bash update-portal.sh` opnieuw.
+
+Kies voor grote documenten Concept bij Printopties. Kies Concept bij de standaardinstellingen om ook telefoons en laptops sneller te laten printen.
+
 ## Automatisch vinden op het lokale netwerk
 
 Open **Beheer → Printers → Netwerkdetectie**. Zet aankondigen aan en controleer na 15 seconden opnieuw. Avahi gebruikt UDP 5353 op de gekozen LAN-interface. Controleer op Matrix met `ippfind -T 5 _ipp._tcp --local --print` of het printerpad op 8631 staat. Controleer op Fedora met `avahi-browse -rt _ipp._tcp` en `getent hosts matrix.local` of de laptop de aankondiging ontvangt en de naam kan opzoeken. Gebruik bij een time-out het vaste adres hierboven. Gastwifi of geblokkeerd multicastverkeer kan de detectie verhinderen.
@@ -125,7 +129,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.14 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.15 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.

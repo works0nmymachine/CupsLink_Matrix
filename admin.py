@@ -53,6 +53,22 @@ def defaults(args,ppds=Path('/etc/cups/ppd')):
         return False
     print('Gecontroleerd')
     return True
+def draft(queue,ppds=Path('/etc/cups/ppd')):
+    # Epson leaves draft on plain paper out of the XP-322 PPD. Its driver filter supports it.
+    # CUPS needs this line to accept draft as the queue default, which phones and laptops use.
+    ppd=ppds/(queue+'.ppd')
+    raw=ppd.read_bytes()
+    line=b'*MediaType PLAIN_DRAFT/'
+    if line not in raw:
+        new,n=re.subn(rb'(?m)^\*MediaType PLAIN_NORMAL/[^:\n]*(:.*\n)',rb'\g<0>'+line+rb'plain papers-Draft\1',raw)
+        if n!=1: return print('Concept niet toegevoegd. De driver heeft geen PLAIN_NORMAL.')
+        with tempfile.NamedTemporaryFile(suffix='.ppd') as f:
+            f.write(new)
+            f.flush()
+            if not run('/usr/sbin/lpadmin','-p',queue,'-P',f.name): return False
+        if line not in ppd.read_bytes(): return print('Concept niet bevestigd door CUPS.')
+    print('Afdrukkwaliteit Concept beschikbaar')
+    return True
 import json
 from urllib.parse import urlsplit,unquote
 
