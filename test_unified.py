@@ -151,6 +151,14 @@ class Unified(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b'ipp://localhost:8631/printers/Epson',self.server.calls[0][2])
         self.assertEqual((await asyncio.to_thread(self.request,message(9,None,uri(b'job-uri','ipp://matrix.local:8631/jobs/140')),'/jobs/140'))[0],200)
 
+    async def test_paper_names(self):
+        for sent,expected in ((b'PlainDraft',b'PLAIN_DRAFT'),(b'PmphotoHigh',b'PMPHOTO_HIGH'),
+                              (b'PLAIN_HIGH',b'PLAIN_HIGH'),(b'PlainOther',b'PlainOther')):
+            extra=b'\2'+field(0x42,b'MediaType',sent)+field(0x42,b'PageSize',b'A4')
+            code,_=await asyncio.to_thread(self.request,message(2,extra=extra,payload=b'%PDF PlainDraft'))
+            self.assertEqual(code,200)
+            self.assertIn(b'\2'+field(0x42,b'MediaType',expected)+field(0x42,b'PageSize',b'A4')+b'\3%PDF PlainDraft',self.server.calls[-1][2])
+
     async def test_create_send(self):
         self.assertEqual((await asyncio.to_thread(self.request,message(5)))[0],200)
         self.assertEqual((await asyncio.to_thread(self.request,message(6,extra=jobid(140),payload=b'test')))[0],200)

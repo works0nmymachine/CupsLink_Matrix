@@ -23,6 +23,9 @@ PRINT,VALIDATE,CREATE,SEND,CANCEL,GET_JOB,GET_PRINTER=2,4,5,6,8,9,11
 OPS={PRINT,VALIDATE,CREATE,SEND,CANCEL,GET_JOB,GET_PRINTER}
 QUEUE=re.compile(r'/(printers|classes)/([A-Za-z0-9_][A-Za-z0-9._-]{0,126})')
 JOB=re.compile(r'/jobs/([1-9][0-9]{0,9})')
+# A laptop with IPP Everywhere sends PlainDraft. The Epson filter only knows PLAIN_DRAFT.
+# It stops without output on any other name, while CUPS still reports the job as completed.
+PAPER=re.compile(rb'(Plain|Pmmatt|Platina|Pmphoto|Psglos|Env)(Draft|Normal|High)')
 class Denied(ValueError): pass
 
 class Native(http.client.HTTPConnection):
@@ -134,6 +137,12 @@ def packet(data,authority=None,tls=False,standard_queue=None):
             if data[start+1:start+3]==b'\0\0': continue
             out.extend(data[start:end-4]+struct.pack('!I',PRINT))
             continue
+        if not authority and group==2 and key==b'mediatype' and tag in (0x42,0x44):
+            paper=PAPER.fullmatch(val)
+            if paper:
+                v=(paper[1]+b'_'+paper[2]).upper()
+                out.extend(data[start:end-len(val)-2]+struct.pack('!H',len(v))+v)
+                continue
         out.extend(data[start:end])
 
 def forward(path,header,body,length):
