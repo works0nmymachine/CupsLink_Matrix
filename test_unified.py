@@ -297,6 +297,8 @@ class Certificate(unittest.TestCase):
             text=subprocess.run(['openssl','x509','-noout','-ext','subjectAltName'],input=new,capture_output=True,check=True).stdout.decode()
             for value in ('DNS:matrix.local','DNS:matrix,','IP Address:192.0.2.1'): self.assertIn(value,text)
             self.assertEqual(Path(tmp,'server.key').read_bytes(),key)
+            # Later than the 10-year certificate of cupsd, which laptops may still remember.
+            subprocess.run(['openssl','x509','-noout','-checkend',str(3650*86400)],input=new,check=True,capture_output=True)
             self.assertEqual(run(tmp),'')
             self.assertEqual(Path(tmp,'server.crt').read_bytes(),new)
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()),['server.crt','server.key'])
