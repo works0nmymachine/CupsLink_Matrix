@@ -99,9 +99,11 @@ def probe(address,queue):
         if scheme=='ipps':
             c=http.client.HTTPSConnection(address,8631,timeout=6,context=ctx)
             c.request('GET','/')
-            r=c.getresponse()
-            if r.status!=200 or r.read()!=Path('index.html').read_bytes(): raise RuntimeError('HTTPS-controle mislukt')
-        else: c=http.client.HTTPConnection(address,8631,timeout=6)
+        else:
+            c=http.client.HTTPConnection(address,8631,timeout=6)
+            c.request('GET','/')
+        r=c.getresponse()
+        if r.status!=200 or r.read()!=Path('index.html').read_bytes(): raise RuntimeError('Webcontrole mislukt via '+('HTTPS' if scheme=='ipps' else 'HTTP'))
         uri=(scheme+'://'+address+':8631'+target).encode()
         message=(struct.pack('!HHIB',0x0101,11,101,1)+attr(71,b'attributes-charset',b'utf-8')
                  +attr(72,b'attributes-natural-language',b'en')+attr(69,b'printer-uri',uri)+b'\x03')
@@ -138,4 +140,4 @@ if __name__=='__main__':
                 time.sleep(1)
         if subprocess.check_output(['ss','-H','-ltn','sport = :631']).strip():
             raise SystemExit('Poort 631 luistert nog.')
-        print('HTTPS, IPP en IPPS op 8631 gecontroleerd. TCP 631 staat uit.')
+        print('HTTP, HTTPS, IPP en IPPS op 8631 gecontroleerd. TCP 631 staat uit.')

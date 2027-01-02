@@ -100,7 +100,7 @@ class Unified(unittest.IsolatedAsyncioTestCase):
 
     async def test_protocols(self):
         self.assertEqual(await asyncio.to_thread(self.request,None,'/',True),(200,b'CUPSLink'))
-        self.assertEqual((await asyncio.to_thread(self.request,None,'/state'))[0],403)
+        self.assertEqual(await asyncio.to_thread(self.request,None,'/'),(200,b'CUPSLink'))
         for tls in (False,True):
             code,reply=await asyncio.to_thread(self.request,message(),tls=tls)
             self.assertEqual(code,200)

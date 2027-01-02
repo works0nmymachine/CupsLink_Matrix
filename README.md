@@ -1,12 +1,12 @@
-# CUPSLink 0.2.16
+# CUPSLink 0.2.17
 
 ## Eén netwerkpoort voor Matrix
 
-Open [CUPSLink](https://192.168.2.24:8631/) via HTTPS. Gebruik voor de Epson `ipp://192.168.2.24:8631/printers/EPSON_XP-322_323_325_Series`. IPPS gebruikt hetzelfde pad met `ipps://` en vereist vertrouwen in het servercertificaat. Het meegeleverde zelfondertekende certificaat geldt voor het ingestelde IP-adres en voor `matrix.local`. `update-portal.sh` vernieuwt het als de naam ontbreekt of als het binnen 30 dagen verloopt. Een eigen certificaat blijft staan.
+Open [CUPSLink](http://192.168.2.24:8631/). Via HTTP gaan je wachtwoord en documenten onversleuteld over het lokale netwerk. HTTPS blijft werken op hetzelfde adres met `https://`. Gebruik voor de Epson `ipp://192.168.2.24:8631/printers/EPSON_XP-322_323_325_Series`. IPPS gebruikt hetzelfde pad met `ipps://` en vereist vertrouwen in het servercertificaat. Het meegeleverde zelfondertekende certificaat geldt voor het ingestelde IP-adres en voor `matrix.local`. `update-portal.sh` vernieuwt het als de naam ontbreekt of als het binnen 30 dagen verloopt. Een eigen certificaat blijft staan.
 
 Staat de wachtrij op een laptop op pauze met **Credentials are invalid**? Dan miste de naam in het certificaat. Werk CUPSLink bij en hervat de wachtrij op de laptop.
 
-CUPSLink neemt HTTPS, IPP, IPPS en DNS-SD over. De Ubuntu-versie van CUPS blijft als interne dienst draaien via `/run/cups/cups.sock`. Zo blijven de bestaande wachtrijen, filters, ESC/P-R-driver en USB-aansturing in gebruik. De integratie volgt de afhandeling in [OpenPrinting CUPS 2.4.7](https://github.com/OpenPrinting/cups/tree/v2.4.7/scheduler) in client.c, ipp.c, listen.c en dirsvc.c. Ubuntu blijft verantwoordelijk voor updates van het CUPS-pakket.
+CUPSLink neemt HTTP, HTTPS, IPP, IPPS en DNS-SD over. De Ubuntu-versie van CUPS blijft als interne dienst draaien via `/run/cups/cups.sock`. Zo blijven de bestaande wachtrijen, filters, ESC/P-R-driver en USB-aansturing in gebruik. De integratie volgt de afhandeling in [OpenPrinting CUPS 2.4.7](https://github.com/OpenPrinting/cups/tree/v2.4.7/scheduler) in client.c, ipp.c, listen.c en dirsvc.c. Ubuntu blijft verantwoordelijk voor updates van het CUPS-pakket.
 
 ## Bestaande installatie op Matrix bijwerken
 
@@ -131,7 +131,7 @@ Onder **Diagnose en geavanceerde instellingen** staan de driver, het adres, de w
 
 ## Als het niet werkt
 
-- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.16 actief is.
+- **Geen knop** — Meld je aan als beheerder en vernieuw de pagina. Controleer bij Instellingen of versie 0.2.17 actief is.
 - **Geen USB-apparaat** — Controleer voeding en kabel. Wacht tot de wachtrij vrij is en vergelijk `lsusb` met `sudo lpinfo --include-schemes usb -v`. Alleen USB-apparaten die CUPS herkent zijn selecteerbaar. Als de printer IPP-over-USB gebruikt, kan hij als netwerkprinter verschijnen.
 - **Geen netwerkprinter** — Controleer `systemctl is-active avahi-daemon` en `ippfind -T 5`. Test het lokale adres van de fysieke printer handmatig. Controleer IPP op de printer zelf en het netwerk tussen printer en Ubuntu. Gebruik geen gastwifi met apparaatisolatie.
 - **Geen driver** — Zoek met `lpinfo -m | grep -i epson` of vervang epson door het juiste merk. Installeer de bijpassende Ubuntu-driver en open het formulier opnieuw. Gebruik geen willekeurig ander model.
@@ -157,7 +157,7 @@ cd CupsLink_Matrix
 sudo bash install.sh LAN-IP
 ```
 
-Vervang LAN-IP door het IPv4-adres. Voeg desgewenst --office toe als tweede argument voor LibreOffice. Kies een eigen CUPSLink-wachtwoord van minimaal twaalf tekens. Open de getoonde HTTPS-URL op poort 8631. Controleer de SHA-256-vingerafdruk van het zelfondertekende certificaat via een vertrouwd kanaal voordat je inlogt. Het certificaat is een jaar geldig. Vernieuw het certificaat voor de vervaldatum en controleer de nieuwe vingerafdruk. Het script wijzigt geen firewallregels.
+Vervang LAN-IP door het IPv4-adres. Voeg desgewenst --office toe als tweede argument voor LibreOffice. Kies een eigen CUPSLink-wachtwoord van minimaal twaalf tekens. Open de getoonde URL op poort 8631. Controleer de SHA-256-vingerafdruk van het zelfondertekende certificaat via een vertrouwd kanaal voordat je inlogt. Het certificaat is een jaar geldig. Vernieuw het certificaat voor de vervaldatum en controleer de nieuwe vingerafdruk. Het script wijzigt geen firewallregels.
 
 Standaard is aanmelden verplicht. Gastmodus geeft alle bereikbare gasten toegang tot elkaars documenten, historie en lokale wachtrij. Systeemlogs, serverherstel en instellingen blijven voor de beheerder. Gebruik deze modus alleen op een afgeschermd netwerk. De gastmodus heeft geen invloed op rechtstreeks IPP-printen.
 

@@ -34,7 +34,7 @@ def records(q,attrs,host,address):
          'note='+(q.get('location') or ''),'product=('+desc+')','pdl='+pdl,'priority=0',
          'Color='+('T' if attrs.get('color-supported') else 'F'),
          'Duplex='+('T' if 'two-sided-long-edge' in attrs.get('sides-supported',[]) else 'F'),
-         'adminurl=https://'+address+':8631/']
+         'adminurl=http://'+address+':8631/']
     # Match scheduler/dirsvc.c. cups-filters' driverless backend excludes
     # remote CUPS queues by the presence of printer-type in DNS-SD TXT.
     kind=attrs.get('printer-type')

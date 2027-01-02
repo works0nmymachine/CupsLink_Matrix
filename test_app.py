@@ -212,7 +212,7 @@ class TestQueue(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(app,'demo',False),patch.dict(app.status),patch.object(app,'now',side_effect=lambda:clock[0]):
             read=lambda:self.client.get('/state').json()['status']
-            clock=[app.sessions[self.client.cookies['cl']]-100]
+            clock=[app.sessions[self.client.cookies['cl-http']]-100]
             with patch.object(app,'usb',return_value='on'): v=read()
             self.assertEqual((v['usb'],v['usbSeen'],v['usbChecked']),('on',clock[0],clock[0]))
             seen=clock[0];clock[0]+=50

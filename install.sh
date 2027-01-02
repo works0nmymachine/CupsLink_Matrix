@@ -46,4 +46,4 @@ cd "$src"
 bash ./update-portal.sh --initial
 systemctl enable cupslink.service
 openssl x509 -in /etc/cupslink/server.crt -noout -fingerprint -sha256
-echo "Open https://$addr:8631"
+echo "Open http://$addr:8631"

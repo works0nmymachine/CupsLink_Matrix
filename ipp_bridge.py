@@ -240,8 +240,7 @@ class Bridge:
         req=Request(scope,receive)
         tls=scope['scheme']=='https'
         if req.headers.get('content-type','').split(';')[0].strip().lower()!='application/ipp':
-            if tls: return await self.web(scope,receive,send)
-            return await Response(status_code=403)(scope,receive,send)
+            return await self.web(scope,receive,send)
         if req.method!='POST' or req.headers.get('origin') or req.headers.get('content-encoding'):
             return await Response(status_code=403)(scope,receive,send)
         operation=0

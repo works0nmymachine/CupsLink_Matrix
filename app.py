@@ -553,12 +553,16 @@ def start():
     if demo: status.update(printers=[dict(name=printer,info='EPSON XP-322',model='Epson XP-320 Series - epson-inkjet-printer-escpr',uri='usb://EPSON/XP-322%20323%20325%20Series',state='Gereed',shared=True)],usb='',cups=True,device='Gereed',ready=True,space=8192,avahi=True,config='',info='',reason=[])
     else: threading.Thread(target=worker,daemon=True).start()
 
+def cookie(req):
+    # A browser never lets http replace a Secure cookie of the same name. Use one name per scheme.
+    return 'cl' if req.url.scheme=='https' else 'cl-http'
+
 @app.middleware('http')
 async def guard(req:Request,call_next):
     if req.method=='POST':
         if req.headers.get('x-cupslink')!='1' or req.headers.get('origin',str(req.base_url).rstrip('/'))!=str(req.base_url).rstrip('/'): return Response(status_code=403)
         if not req.headers.get('content-length','').isdigit() or int(req.headers['content-length'])>52*1024**2: return Response(status_code=413)
-    token=req.cookies.get('cl','')
+    token=req.cookies.get(cookie(req),'')
     req.state.admin=sessions.get(token,0)>now()
     with db() as d: guest=get(d,'guest')=='1'
     if req.url.path not in ('/','/login') and not (req.state.admin or guest): return Response(status_code=401)
@@ -580,11 +584,11 @@ def login(req:Request,data:dict):
     t=secrets.token_urlsafe(32)
     sessions[t]=now()+43200
     res=Response('true')
-    res.set_cookie('cl',t,httponly=True,samesite='strict',secure=req.url.scheme=='https')
+    res.set_cookie(cookie(req),t,httponly=True,samesite='strict',secure=req.url.scheme=='https')
     return res
 @app.post('/logout')
 def logout(req:Request):
-    sessions.pop(req.cookies.get('cl'),None)
+    sessions.pop(req.cookies.get(cookie(req)),None)
     return True
 
 @app.get('/state')
