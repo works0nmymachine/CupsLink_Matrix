@@ -9,6 +9,7 @@ for file in app.py admin.py index.html unified.py ipp_bridge.py; do
     if [[ -f "$backup/$file" ]]; then cp -a "$backup/$file" /opt/cupslink/; fi
 done
 if [[ -f "$backup/lan" ]]; then cp -a "$backup/lan" /etc/cupslink/lan; fi
+if [[ -f "$backup/server.crt" ]]; then cp -a "$backup/server.crt" /etc/cupslink/server.crt; fi
 if [[ -f "$backup/cupslink.service" ]]; then
     cp -a "$backup/cupslink.service" /etc/systemd/system/
 elif [[ -f "$backup/initial" && -f /etc/systemd/system/cupslink.service ]]; then

@@ -269,3 +269,30 @@ class Config(unittest.TestCase):
         self.assertTrue(all(x.args[7]==8631 for x in group.AddService.call_args_list))
         for call in group.AddService.call_args_list:
             self.assertIn(b'printer-type=0x100E',[bytes(v) for v in call.args[8]])
+
+class Certificate(unittest.TestCase):
+    def test_hostname_in_certificate(self):
+        import subprocess,tempfile
+        from pathlib import Path
+        script=Path(__file__).with_name('certificate.sh')
+        def make(tmp,subject):
+            subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','365','-keyout',tmp+'/server.key','-out',tmp+'/server.crt',
+                            '-subj',subject,'-addext','subjectAltName=IP:192.0.2.1'],check=True,capture_output=True)
+            return Path(tmp,'server.crt').read_bytes(),Path(tmp,'server.key').read_bytes()
+        run=lambda tmp,name='matrix.local': subprocess.run(['bash',str(script),tmp,'192.0.2.1',name],check=True,capture_output=True,text=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            old,key=make(tmp,'/CN=CUPSLink')
+            run(tmp,'bad name.local')
+            self.assertEqual(Path(tmp,'server.crt').read_bytes(),old)
+            self.assertIn('Nieuw certificaat',run(tmp))
+            new=Path(tmp,'server.crt').read_bytes()
+            text=subprocess.run(['openssl','x509','-noout','-ext','subjectAltName'],input=new,capture_output=True,check=True).stdout.decode()
+            for value in ('DNS:matrix.local','DNS:matrix,','IP Address:192.0.2.1'): self.assertIn(value,text)
+            self.assertEqual(Path(tmp,'server.key').read_bytes(),key)
+            self.assertEqual(run(tmp),'')
+            self.assertEqual(Path(tmp,'server.crt').read_bytes(),new)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()),['server.crt','server.key'])
+        with tempfile.TemporaryDirectory() as tmp:
+            own,_=make(tmp,'/CN=example.test')
+            self.assertIn('Eigen certificaat',run(tmp))
+            self.assertEqual(Path(tmp,'server.crt').read_bytes(),own)

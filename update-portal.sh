@@ -33,7 +33,7 @@ if [[ -f /etc/cupslink/lan ]] && grep -q unified.py /etc/systemd/system/cupslink
 else
     /usr/bin/python3 -c 'import admin; print("PRINT_ANNOUNCE="+str(int(admin.broadcast_settings(admin.conf.read_text())["enabled"])))' >>"$backup/new-lan"
 fi
-for f in /opt/cupslink/{app.py,admin.py,index.html,unified.py,ipp_bridge.py} /etc/systemd/system/cupslink.service /etc/cupslink/lan; do
+for f in /opt/cupslink/{app.py,admin.py,index.html,unified.py,ipp_bridge.py} /etc/systemd/system/cupslink.service /etc/cupslink/{lan,server.crt}; do
     if [[ -f "$f" ]]; then cp -a "$f" "$backup/"; fi
 done
 portal_only=no
@@ -83,6 +83,8 @@ cmp /etc/cups/cupsd.conf "$backup/cupsd.conf"
 install -m 644 app.py admin.py index.html ipp_bridge.py unified.py /opt/cupslink/
 install -m 644 cupslink.service /etc/systemd/system/cupslink.service
 install -m 640 -g cupslink "$backup/new-lan" /etc/cupslink/lan
+name=$(/usr/bin/python3 -c 'import dbus; print(dbus.Interface(dbus.SystemBus().get_object("org.freedesktop.Avahi","/"),"org.freedesktop.Avahi.Server").GetHostNameFqdn())')
+bash ./certificate.sh /etc/cupslink "$addr" "$name"
 (cd /opt/cupslink && runuser -u cupslink -- env STATE_DIRECTORY="$state" /usr/bin/python3 -c 'import unified,dbus; print(list(unified.app.connection().getPrinters()))')
 systemctl daemon-reload
 if [[ $portal_only == yes ]]; then
@@ -136,5 +138,5 @@ if ! grep -q unified.py "$backup/cupslink.service" 2>/dev/null || [[ ! -e /var/b
     ln -sfn "$backup" /var/backups/cupslink-before-8631
 fi
 trap - EXIT
-echo "CUPSLink 0.2.15 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
+echo "CUPSLink 0.2.16 actief · https://$addr:8631 · ipp://$addr:8631/printers/$queue"
 echo "Herstel van deze update met sudo bash restore-631.sh $backup"
