@@ -495,8 +495,14 @@ class TestQueue(unittest.TestCase):
         self.assertEqual(len(self.rows()),1)
         self.assertEqual(len(self.c.titles),1)
         self.act('guest')
+        recent=app.now()-60
+        app.archive_jobs({300:{'job-name':'Geheim.pdf','time-at-creation':recent,'job-state':9,'job-originating-host-name':'laptop',
+                               'job-printer-uri':'ipp://localhost/printers/'+app.printer}})
         self.client.post('/logout',json={})
-        self.assertEqual(self.client.get('/state').json()['archive'],[])
+        # Jobs older than 7 days stay hidden for guests. Names and devices always do.
+        state=self.client.get('/state')
+        self.assertEqual(state.json()['archive'],[dict(id=300,queue=app.printer,created=recent,state='Voltooid',source='CUPS',name='Privé')])
+        self.assertNotIn('Geheim',state.text)
     def test_queue_defaults(self):
         import tempfile,admin
         with tempfile.TemporaryDirectory() as tmp:

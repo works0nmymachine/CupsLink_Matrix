@@ -597,7 +597,10 @@ def read(req:Request):
     if not demo: check_usb()
     with db() as d:
         rows=[{**dict(r),'available':file(r).exists()} for r in d.execute("SELECT * FROM jobs ORDER BY pos")]
-        history=archived(d) if req.state.admin else []
+        history=archived(d)
+        # Guests see that a network job finished, without its name or device.
+        if not req.state.admin:
+            history=[dict({k:j[k] for k in ('id','queue','created','state','source')},name='Privé') for j in history if j['created']>now()-604800]
         events=[dict(r) for r in d.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 300')]
         if req.state.admin:
             live=[dict(j) for j in remote]

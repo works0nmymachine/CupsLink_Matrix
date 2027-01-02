@@ -18,7 +18,7 @@ S.admin=false;go(6);guestCards(main.innerHTML);S.admin=true
 help(helpPrinter())
 go(1);checkPicker(main.innerHTML)
 queueFilter='Laser';go(2);queueFilter='Laser';go(3);checkFiltered(main.innerHTML)
-queueFilter='';S.admin=false;go(0);checkGuest(main.innerHTML);S.admin=true
+queueFilter='';S.admin=false;const all=S.archive;S.archive=[{source:'CUPS',state:'Voltooid',id:157,name:'Privé',created:1,queue:'Epson'}];go(3);checkGuest(main.innerHTML);S.archive=all;S.admin=true
 for(const ink of [null,{error:'Vervang cartridge: Blauw (cyaan)',ink:{'Blauw (cyaan)':0},checked:1}]){S.status.ink=ink
 S.status.usb='on';S.status.stuck=true;S.events=[{ts:1,msg:'test-event'}]
 checkText(eventText())
@@ -54,7 +54,7 @@ checkHistory(h){
  assert.equal((h.match(/Archief-/g)||[]).length,5)
  assert(h.indexOf('Archief-136!')<h.indexOf('Archief-135!'))
  assert(h.includes('Alle bekijken'))
-},checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(!h.includes('Archief-'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){if(i===0||i===6)assert(h.includes('Inkt opnieuw uitlezen'));assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
+},checkAll(h){assert(h.includes('Archief-1!'))},checkGuest(h){assert(h.includes('niet ingelogd'));assert(h.includes('CUPS #157')&&h.includes('Log in om de naam te zien')&&!h.split('CUPS #157')[1].split('</tr>')[0].includes('undefined'))},checkText(t){assert(t.endsWith('\ttest-event'))},check(i,h,ink){if(i===0||i===6)assert(h.includes('Inkt opnieuw uitlezen'));assert.equal(h.includes('Vervang cartridge'),!!ink);assert.equal(h.includes('class="ink empty"'),!!ink&&(i===0||i===6));assert(h.includes('<h1'));assert(!h.includes('<img onerror'));console.log(i,h.length)}})
 async function testNames(){
  const fields={modal:{showModal(){},close(){}},networkName:{value:'EPSON'},aliasName:{value:'Home'},sameName:{checked:true},printerLabel:{value:'Werkkamer'},saveNames:{isConnected:true},printerError:{},networkPreview:{}}
  const requests=[]
